@@ -136,6 +136,19 @@ class Storage(Protocol):
         concurrency_key, cancel_requested, attempts, max_attempts."""
         ...
 
+    async def job_claim_cancel(
+        self,
+        uow: UnitOfWork,
+        job_id: str,
+        *,
+        claim_token: str | None = None,
+    ) -> str | None:
+        """Claim a job for pre-start cancellation: conditioned on
+        `cancel_requested = true` (the inverse of job_mark_running).
+        Returns the execution token for the fenced cancel settle, or
+        None when the claim was lost."""
+        ...
+
     async def job_mark_running(
         self,
         uow: UnitOfWork,
@@ -299,7 +312,23 @@ class Storage(Protocol):
         triggered_by_entity_id: str | None = None,
         trigger_config: dict[str, Any] | None = None,
         trigger_ctx: dict[str, Any] | None = None,
+        protection_key: str | None = None,
+        shell: bool = False,
     ) -> None: ...
+
+    async def run_activate(self, uow: UnitOfWork, run_id: str) -> bool:
+        """Flip a dormant shell run to 'running'. Idempotent: returns
+        False when the run is not dormant (already active or terminal)."""
+        ...
+
+    async def runs_dormant_batch(
+        self, uow: UnitOfWork, *, limit: int = 50
+    ) -> list[dict[str, Any]]: ...
+
+    async def run_stall(self, uow: UnitOfWork, run_id: str) -> None:
+        """Terminalize a run as stalled (protection key never
+        materialized); non-terminal step rows stall with it."""
+        ...
 
     async def step_runs_insert(
         self,

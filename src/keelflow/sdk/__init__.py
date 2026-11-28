@@ -30,6 +30,8 @@ from .services import (
     WorkflowService,
 )
 from .specs import (
+    DEFAULT_VALIDATION_GRACE_SECONDS,
+    VALIDATION_DEFERRAL,
     BatchRowResult,
     ConcurrencySpec,
     CronSpec,
@@ -41,6 +43,7 @@ from .specs import (
     StateMachineDefinition,
     StepSpec,
     TransitionSpec,
+    ValidationHook,
     WorkflowDefinition,
     WorkflowTriggerSpec,
 )
@@ -55,6 +58,8 @@ from .storage import (
 from .uow import Session, Tx, UnitOfWork
 
 __all__ = [
+    "DEFAULT_VALIDATION_GRACE_SECONDS",
+    "VALIDATION_DEFERRAL",
     "Actor",
     "ActorType",
     "AuditEvent",
@@ -100,6 +105,7 @@ __all__ = [
     "TransitionSpec",
     "Tx",
     "UnitOfWork",
+    "ValidationHook",
     "WorkflowDefinition",
     "WorkflowRun",
     "WorkflowService",

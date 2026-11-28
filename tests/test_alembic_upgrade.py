@@ -73,10 +73,15 @@ async def test_upgrade_from_prior_revision_preserves_data():
                 "SELECT workflow, status FROM keelflow_workflow_runs"
             )).fetchone()
             assert run[0] == "mig.wf@v1" and run[1] == "running"
+            pk = await (await conn.execute(
+                "SELECT column_name FROM information_schema.columns"
+                " WHERE table_name='keelflow_workflow_runs'"
+                " AND column_name='protection_key'")).fetchone()
+            assert pk is not None
             # alembic recorded head
             rev = await (await conn.execute(
                 "SELECT version_num FROM alembic_version")).fetchone()
-            assert rev[0] == "0010"
+            assert rev[0] == "0011"
         finally:
             await conn.close()
 
@@ -92,6 +97,6 @@ async def test_upgrade_is_idempotent_on_head():
         try:
             rev = await (await conn.execute(
                 "SELECT version_num FROM alembic_version")).fetchone()
-            assert rev[0] == "0010"
+            assert rev[0] == "0011"
         finally:
             await conn.close()

@@ -56,19 +56,48 @@ class WorkflowService:
         self._jobs = job_service  # engine.enqueue.JobService (for kernel client)
 
     async def start(
-        self, name: str, inputs: dict, ctx: JobContext, uow
+        self, name: str, inputs: dict, ctx: JobContext, uow,
+        *, shell: bool = False, protection_key: str | None = None,
     ) -> RunRef:
         defn = self._registry.workflow(name)  # KeyError → unknown
         storage = self._jobs.storage
         run_id = uuid.uuid4()
         await storage.run_insert(
-            uow, str(run_id), name, inputs)
+            uow, str(run_id), name, inputs,
+            protection_key=protection_key, shell=shell)
         await storage.step_runs_insert(
             uow, str(run_id),
             [(s.id, s.type) for s in defn.steps])
+        if shell:
+            # Shell run (decision 0004): rows exist, no jobs dispatch
+            # until activate() — used by job-first cross-database
+            # integrations where the application transaction has not
+            # committed yet.
+            return RunRef(id=str(run_id))
         await advance_run(uow, storage, run_id, self._registry,
                           self._jobs.kernel, ctx)
         return RunRef(id=str(run_id))
+
+    async def activate(
+        self, uow, run_id: str, ctx: JobContext | None = None
+    ) -> bool:
+        """Activate a dormant shell run: flip to running and dispatch
+        the first step jobs inside the caller's UoW.
+
+        Idempotent by contract — activating an already-active or
+        terminal run is a no-op returning False. Activation never
+        validates the protection key itself: validation converges on
+        the dispatch/sweep path so there is exactly one correctness
+        rule (decision 0004).
+        """
+        storage = self._jobs.storage
+        flipped = await storage.run_activate(uow, run_id)
+        if not flipped:
+            return False
+        parent_ctx = ctx or JobContext(actor=Actor.system())
+        await advance_run(uow, storage, uuid.UUID(str(run_id)),
+                          self._registry, self._jobs.kernel, parent_ctx)
+        return True
 
     async def get_run(self, uow, run_id: str) -> dict[str, Any] | None:
         storage = self._jobs.storage
@@ -230,6 +259,12 @@ async def advance_run(
     # failure (outcome 'cancelled', not 'succeeded').
     active = [s for s in step_runs
               if s["status"] in ("pending", "claimed", "running", "blocked")]
+    # A stalled step means the run's protection key never materialized
+    # — the whole workflow is invalid regardless of other steps, and
+    # nothing downstream may run.
+    if any(s["status"] == "stalled" for s in step_runs):
+        await _finish_run(uow, storage, run_id, registry, "stalled", step_runs)
+        return
     failed = [s for s in step_runs if s["status"] == "failed"]
     if failed:
         await _finish_run(uow, storage, run_id, registry, "failed", step_runs)
@@ -324,6 +359,7 @@ async def on_job_finished(
     sr_status = (
         "done" if status == JobStatus.DONE else
         "failed" if status == JobStatus.FAILED else
+        "stalled" if status == JobStatus.STALLED else
         JobStatus.CANCELLED.value
     )
     await storage.step_settle(uow, str(step_run_id), sr_status, outputs)
@@ -377,6 +413,7 @@ async def _finish_run(
         "succeeded": JobStatus.DONE.value,
         "rejected": JobStatus.DONE.value,
         "cancelled": JobStatus.CANCELLED.value,
+        "stalled": JobStatus.STALLED.value,
     }.get(outcome, JobStatus.FAILED.value)
     await storage.run_finish(uow, run_id, status, outcome)
     await _run_trigger_callback(uow, storage, run_id, registry, outcome)
@@ -398,9 +435,10 @@ async def _run_trigger_callback(
         "succeeded": config.get("on_succeeded"),
         "rejected": config.get("on_rejected"),
         "failed": config.get("on_failed"),
-        # a cancelled run is a terminal failure from the entity's
-        # perspective — no separate trigger action.
+        # a cancelled or stalled run is a terminal failure from the
+        # entity's perspective — no separate trigger action.
         "cancelled": config.get("on_failed"),
+        "stalled": config.get("on_failed"),
     }.get(outcome)
 
     if action and run["triggered_by_entity_type"]:

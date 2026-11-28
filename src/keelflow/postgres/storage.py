@@ -280,6 +280,52 @@ class PostgresStorage(Storage):
         row = await cur.fetchone()
         return row[0] if row else None
 
+    async def job_claim_cancel(
+        self,
+        uow: UnitOfWork,
+        job_id: str,
+        *,
+        claim_token: str | None = None,
+    ) -> str | None:
+        """Claim a job for pre-start cancellation. Unlike
+        `job_mark_running` — which is conditioned on
+        `cancel_requested = false` so a committed cancel wins the race —
+        this transition requires `cancel_requested = true`: without it,
+        a cancel observed at claim time could never terminalize the job
+        (it would stay pending/claimed forever and never advance its
+        workflow).
+
+        Kernel-owned claims validate the already-minted token; the
+        engine-owned path mints a fresh token and consumes the attempt,
+        mirroring `job_mark_running`.
+        """
+        if claim_token is not None:
+            cur = await self._conn(uow).execute(
+                "UPDATE keelflow_jobs"
+                " SET status='running', updated_at=now()"
+                " WHERE id=%s"
+                "   AND status='claimed'"
+                "   AND execution_token=%s"
+                "   AND cancel_requested = true"
+                " RETURNING execution_token",
+                (job_id, claim_token),
+            )
+        else:
+            cur = await self._conn(uow).execute(
+                "UPDATE keelflow_jobs"
+                " SET status='running', attempts = attempts + 1,"
+                "     execution_token = gen_random_uuid()::text,"
+                "     updated_at=now()"
+                " WHERE id=%s"
+                "   AND (status = 'pending'"
+                "        OR (status='claimed' AND execution_token IS NULL))"
+                "   AND cancel_requested = true"
+                " RETURNING execution_token",
+                (job_id,),
+            )
+        row = await cur.fetchone()
+        return row[0] if row else None
+
     async def job_cancel_requested(self, uow: UnitOfWork, job_id: str) -> bool:
         cur = self._cur(uow)
         await cur.execute(
@@ -626,23 +672,80 @@ class PostgresStorage(Storage):
         triggered_by_entity_id: str | None = None,
         trigger_config: dict[str, Any] | None = None,
         trigger_ctx: dict[str, Any] | None = None,
+        protection_key: str | None = None,
+        shell: bool = False,
     ) -> None:
+        # Shell runs (decision 0004) start 'dormant' with dormant_since
+        # set: they exist and hold the protection key, but no step jobs
+        # dispatch until activation flips the status to 'running'.
+        status = "dormant" if shell else "running"
         await self._conn(uow).execute(
             """
             INSERT INTO keelflow_workflow_runs
                 (id, workflow, status, inputs,
                  triggered_by_entity_type, triggered_by_entity_id,
-                 trigger_config, trigger_ctx, callback_state)
-            VALUES (%s, %s, 'running', %s, %s, %s, %s, %s, %s)
+                 trigger_config, trigger_ctx, callback_state,
+                 protection_key, dormant_since, activated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                    CASE WHEN %s THEN now() END,
+                    CASE WHEN NOT %s THEN now() END)
             """,
             (
-                run_id, workflow, json.dumps(inputs, default=json_default),
+                run_id, workflow, status,
+                json.dumps(inputs, default=json_default),
                 triggered_by_entity_type, triggered_by_entity_id,
                 json.dumps(trigger_config) if trigger_config else None,
                 json.dumps(trigger_ctx, default=json_default)
                 if trigger_ctx else None,
                 "pending" if triggered_by_entity_type else "none",
+                protection_key,
+                shell, shell,
             ),
+        )
+
+    async def run_activate(self, uow: UnitOfWork, run_id: str) -> bool:
+        """Flip a dormant shell run to 'running'. Returns False when the
+        run is not dormant — activation is idempotent, so callers treat
+        False as "already activated or terminal", not an error."""
+        cur = await self._conn(uow).execute(
+            "UPDATE keelflow_workflow_runs SET status='running',"
+            " activated_at=now(), updated_at=now()"
+            " WHERE id=%s AND status='dormant'",
+            (run_id,),
+        )
+        return bool(cur.rowcount)
+
+    async def runs_dormant_batch(
+        self, uow: UnitOfWork, *, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        """Claim a batch of dormant runs for reconciliation. SKIP LOCKED
+        so concurrent sweepers never validate the same run twice."""
+        cur = self._cur(uow)
+        await cur.execute(
+            "SELECT id, workflow, inputs, protection_key, dormant_since"
+            " FROM keelflow_workflow_runs"
+            " WHERE status='dormant'"
+            " ORDER BY dormant_since LIMIT %s"
+            " FOR UPDATE SKIP LOCKED",
+            (limit,),
+        )
+        return await cur.fetchall()
+
+    async def run_stall(self, uow: UnitOfWork, run_id: str) -> None:
+        """Terminalize a run as stalled: the protection key never
+        materialized in the application. Pending step rows stall with
+        it — no job rows exist for them yet, so nothing else is needed."""
+        await self._conn(uow).execute(
+            "UPDATE keelflow_step_runs SET status='stalled',"
+            " updated_at=now()"
+            " WHERE run_id=%s AND status IN"
+            " ('pending','claimed','running','blocked')",
+            (run_id,),
+        )
+        await self._conn(uow).execute(
+            "UPDATE keelflow_workflow_runs SET status='stalled',"
+            " terminal_outcome='stalled', updated_at=now() WHERE id=%s",
+            (run_id,),
         )
 
     async def step_runs_insert(
@@ -1377,7 +1480,7 @@ class PostgresStorage(Storage):
             await cur.execute(
                 "DELETE FROM keelflow_workflow_runs WHERE id IN ("
                 " SELECT id FROM keelflow_workflow_runs"
-                " WHERE status IN ('done','failed','cancelled')"
+                " WHERE status IN ('done','failed','cancelled','stalled')"
                 " AND updated_at < now() - make_interval(days => %s)"
                 " ORDER BY updated_at LIMIT %s)",
                 (jobs_days, batch),
@@ -1386,7 +1489,7 @@ class PostgresStorage(Storage):
             await cur.execute(
                 "DELETE FROM keelflow_jobs WHERE id IN ("
                 " SELECT j.id FROM keelflow_jobs j"
-                " WHERE j.status IN ('done','failed','cancelled')"
+                " WHERE j.status IN ('done','failed','cancelled','stalled')"
                 " AND j.updated_at < now() - make_interval(days => %s)"
                 " AND NOT EXISTS ("
                 "   SELECT 1 FROM keelflow_step_runs s"

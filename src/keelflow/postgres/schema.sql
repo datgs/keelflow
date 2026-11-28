@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS keelflow_jobs (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     type            TEXT NOT NULL,
     status          TEXT NOT NULL DEFAULT 'pending'
-                    CHECK (status IN ('pending','claimed','running','done','failed','cancelled','blocked')),
+                    CHECK (status IN ('pending','claimed','running','done','failed','cancelled','blocked','stalled')),
     payload         JSONB NOT NULL DEFAULT '{}',
     context         JSONB NOT NULL DEFAULT '{}',
     attempts        INT NOT NULL DEFAULT 0,
@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS keelflow_workflow_runs (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     workflow    TEXT NOT NULL,
     status      TEXT NOT NULL DEFAULT 'running'
-                CHECK (status IN ('running','done','failed','cancelled','blocked')),
+                CHECK (status IN ('dormant','running','done','failed','cancelled','blocked','stalled')),
     inputs      JSONB NOT NULL DEFAULT '{}',
     -- Workflow-trigger metadata: set when a state-machine transition
     -- started this run so the terminal callback can find its target.
@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS keelflow_workflow_runs (
     trigger_config           JSONB,           -- on_succeeded/on_rejected/on_failed/failure_job
     trigger_ctx              JSONB,           -- serialized initiating JobContext
     terminal_outcome         TEXT CHECK (terminal_outcome IN
-                                 ('succeeded','rejected','failed','cancelled')),
+                                 ('succeeded','rejected','failed','cancelled','stalled')),
     callback_state           TEXT NOT NULL DEFAULT 'none'
                            CHECK (callback_state IN
                                   ('none','pending','done','failed')),
@@ -77,13 +77,28 @@ CREATE TABLE IF NOT EXISTS keelflow_workflow_runs (
 );
 
 
+-- Protection-key integration (decision 0004): shell runs are created
+-- dormant with a protection key; activation flips status to 'running'.
+-- dormant_since/activated_at drive the grace-window deadline for
+-- validation and the reconciliation sweep.
+ALTER TABLE keelflow_workflow_runs
+    ADD COLUMN IF NOT EXISTS protection_key TEXT;
+ALTER TABLE keelflow_workflow_runs
+    ADD COLUMN IF NOT EXISTS dormant_since TIMESTAMPTZ;
+ALTER TABLE keelflow_workflow_runs
+    ADD COLUMN IF NOT EXISTS activated_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS ix_runs_dormant
+    ON keelflow_workflow_runs (dormant_since)
+    WHERE status = 'dormant';
+
+
 CREATE TABLE IF NOT EXISTS keelflow_step_runs (
     id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     run_id       UUID NOT NULL REFERENCES keelflow_workflow_runs(id) ON DELETE CASCADE,
     step_id      TEXT NOT NULL,
     type         TEXT NOT NULL,
     status       TEXT NOT NULL DEFAULT 'pending'
-                 CHECK (status IN ('pending','claimed','running','done','failed','cancelled','blocked','skipped')),
+                 CHECK (status IN ('pending','claimed','running','done','failed','cancelled','blocked','skipped','stalled')),
     job_id       UUID REFERENCES keelflow_jobs(id),
     outputs      JSONB NOT NULL DEFAULT '{}',
     outputs_bytes INT,                -- serialized size for size-visibility

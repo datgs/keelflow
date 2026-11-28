@@ -29,6 +29,8 @@ import chancy
 from pydantic import ValidationError
 
 from ..sdk import (
+    DEFAULT_VALIDATION_GRACE_SECONDS,
+    VALIDATION_DEFERRAL,
     DlqInsert,
     ExecutionContext,
     ExecutionLostError,
@@ -149,7 +151,7 @@ async def dispatch(
             # or domain effects would execute twice.
             if status in (
                 JobStatus.DONE.value, JobStatus.CANCELLED.value,
-                JobStatus.FAILED.value,
+                JobStatus.FAILED.value, JobStatus.STALLED.value,
             ):
                 log.info("job %s already %s; skipping", job_id, status)
                 if (execution_token is None and step_run_id
@@ -170,9 +172,12 @@ async def dispatch(
                 return
             # Cooperative cancel (JobService.cancel, kill_previous):
             # honored at claim time — an in-flight job drains to completion
-            # unless it checkpoints (cooperative_cancel opt-in).
+            # unless it checkpoints (cooperative_cancel opt-in). The
+            # cancel claim is conditioned on cancel_requested=true (the
+            # inverse of job_mark_running): without it the job could
+            # never terminalize — it would stay pending/claimed forever.
             if cancel_req:
-                execution_token = await storage.job_mark_running(
+                execution_token = await storage.job_claim_cancel(
                         uow, job_id, claim_token=execution_token)
                 if execution_token is None:
                     log.warning(
@@ -283,21 +288,42 @@ async def dispatch(
                     # Only a tokenless engine-owned dispatch may treat a
                     # failed start as a pre-start cancellation. A Native
                     # dispatch with a lost claim must simply abandon it.
+                    cancel_tok = await storage.job_claim_cancel(uow, job_id)
+                    if cancel_tok is None:
+                        log.warning(
+                            "job %s claim lost before cancellation", job_id)
+                        return
                     await _cancel_terminalize(
                         uow, session, storage, registry, job_id,
-                        step_run_id, jlog, type_name, payload_json)
+                        step_run_id, jlog, type_name, payload_json,
+                        execution_token=cancel_tok)
                 else:
                     log.warning(
                         "job %s not startable (claim lost or status "
                         "changed); skipping", job_id)
                 return
             ctx.execution._execution_token = execution_token
+            # Protection-key validation (decision 0004), before the
+            # attempt-budget check: validation deferrals must not
+            # exhaust the handler retry budget, and exhaustion of a
+            # deferral-only job must not kill it either.
+            if await _validate_protection_key(
+                uow, session, storage, registry, job_id, step_run_id,
+                type_name, spec, payload_json, jlog,
+                execution_token=execution_token,
+                job_created_at=row.get("created_at"),
+            ):
+                return
+
             # Claim budget: every claim (kernel or engine) consumed one
             # attempt — a job claimed more times than max_attempts is
             # settled permanently here (failed + DLQ + step settle in
             # this unit) instead of running the handler again.
             att = await storage.job_attempts(uow, job_id)
-            if att and att[0] > att[1]:
+            if att and att[0] > att[1] and not (
+                isinstance(row["error"], str)
+                and row["error"].startswith(VALIDATION_DEFERRAL)
+            ):
                 jlog.error(
                     "attempt budget exhausted (%d > %d); "
                     "settling without running the handler",
@@ -606,6 +632,14 @@ async def _run_supervised(storage, event_bus, worker_factory,
 
         tasks.append(asyncio.ensure_future(
             dispatch_events(event_bus, storage)))
+    # Dormant-run reconciliation (decision 0004): corrects cheaply even
+    # when no shell run exists — the batch query returns empty and the
+    # loop idles at its interval.
+    from .reconcile import reconcile_dormant
+
+    tasks.append(asyncio.ensure_future(
+        reconcile_dormant(storage, _get_registry(), _kernel_client,
+                          stop=stop)))
     # wait (not gather): any task dying — supervision returns, the
     # heartbeat crashes — ends the set, then remaining tasks are
     # cancelled and their exception (if any) propagates.
@@ -673,6 +707,137 @@ async def _run_with_progress_timeout(
 
 class _JobFailedError(RuntimeError):
     """Internal: handler returned status='failed' → kernel records failure."""
+
+
+# ── protection-key validation (decision 0004) ──────────────────────────
+
+#: Deferral cadence for validation negatives inside the grace window.
+#: Env-tunable so integration tests can compress timelines.
+_VALIDATION_DEFER_SECONDS = float(
+    os.environ.get("KEELFLOW_VALIDATION_DEFER_SECONDS", "5"))
+
+
+async def _defer_validation(
+    uow, storage, job_id, type_name, spec, step_run_id, jlog, *,
+    execution_token, reason: str,
+) -> None:
+    """Re-schedule a protected job whose key is not verifiable yet.
+
+    Deferrals never count toward the handler retry budget semantically
+    (the VALIDATION_DEFERRAL marker exempts them from budget
+    exhaustion); they are bounded by the grace deadline instead. The
+    replacement kernel push lives in the same UoW, so a crash either
+    keeps this claim or leaves a deliverable retry — never both.
+    """
+    delay = _VALIDATION_DEFER_SECONDS
+    await storage.job_error_and_reschedule(
+        uow, job_id, f"{VALIDATION_DEFERRAL} {reason}", delay,
+        execution_token=execution_token)
+    if _kernel_client is not None:
+        await _kernel_client.push_ex(
+            uow, _retry_kernel_job(job_id, type_name, spec,
+                                   step_run_id, delay))
+    jlog.info("validation deferred: %s (re-check in %.1fs)", reason, delay)
+
+
+async def _validate_protection_key(
+    uow, session, storage, registry, job_id, step_run_id,
+    type_name, spec, payload_json, jlog, *,
+    execution_token, job_created_at=None,
+) -> bool:
+    """Validate the cross-database protection key before the handler runs.
+
+    Returns True when the dispatch must stop here (deferred or stalled);
+    False when there is nothing to validate or validation passed.
+    Runs inside the caller's UoW — deferral/stall writes commit with it.
+
+    Three outcome kinds (decision 0004): valid proceeds; negative
+    re-schedules inside the grace window and stalls past the deadline;
+    hook errors never count as negatives and never settle anything
+    terminal — they defer without deadline pressure.
+    """
+    hook = getattr(spec, "validation_hook", None)
+    grace = getattr(spec, "validation_grace_seconds", None)
+    inputs = payload_json if isinstance(payload_json, dict) else {}
+    protection_key = inputs.get("protection_key")
+    base_time = job_created_at
+
+    if step_run_id:
+        sr = await storage.step_run_get(uow, step_run_id)
+        if not sr:
+            return False
+        run = await storage.run_get(uow, sr["run_id"])
+        if not run:
+            return False
+        protection_key = run.get("protection_key")
+        if not protection_key:
+            return False
+        defn = registry.workflow(run["workflow"])
+        hook = getattr(defn, "validation_hook", None) or hook
+        grace = (getattr(defn, "validation_grace_seconds", None)
+                 if getattr(defn, "validation_grace_seconds", None) is not None
+                 else grace)
+        inputs = run.get("inputs") or {}
+        base_time = (run.get("activated_at") or run.get("dormant_since")
+                     or run.get("created_at"))
+    if not protection_key:
+        return False
+
+    async def _defer(reason: str) -> bool:
+        await _defer_validation(
+            uow, storage, job_id, type_name, spec, step_run_id, jlog,
+            execution_token=execution_token, reason=reason)
+        return True
+
+    if hook is None:
+        jlog.error(
+            "protection key %r present but no validation hook registered "
+            "for %s — deferring (deployment error, never a stall)",
+            protection_key, type_name)
+        return await _defer("no validation hook registered")
+
+    try:
+        valid = await hook(protection_key, inputs)
+    except Exception as exc:  # noqa: BLE001 - hook errors must never settle
+        # Infrastructure error: NOT a negative answer. Defer without
+        # deadline pressure — a stalled verdict requires the hook to
+        # have answered.
+        jlog.warning(
+            "validation hook error for key %r (%s); deferring",
+            protection_key, exc)
+        return await _defer(f"hook error: {type(exc).__name__}")
+
+    if valid:
+        return False
+
+    # Negative answer: the application says the key is absent. Only the
+    # grace deadline decides between re-checking and stalling.
+    grace_s = (grace if grace is not None
+               else DEFAULT_VALIDATION_GRACE_SECONDS)
+    deadline = (base_time + timedelta(seconds=grace_s)) if base_time else None
+    now = datetime.now(UTC)
+    if base_time is not None and getattr(base_time, "tzinfo", None) is None:
+        base_time = base_time.replace(tzinfo=UTC)
+        deadline = base_time + timedelta(seconds=grace_s)
+    if deadline is None or now < deadline:
+        return await _defer("key not yet present in application")
+
+    # Past deadline: terminal stalled — the job never errored, it is
+    # invalid. Step propagation happens in this same UoW.
+    error = (f"protection key {protection_key!r} absent in application"
+             f" past validation deadline ({grace_s:.0f}s grace)")
+    await storage.job_finish(
+        uow, job_id, JobFinish(status=JobStatus.STALLED, error=error),
+        execution_token=execution_token)
+    if step_run_id and _kernel_client is not None:
+        from .workflow import on_job_finished
+
+        await on_job_finished(
+            uow, storage, _kernel_client, registry, job_id, step_run_id,
+            JobStatus.STALLED, {},
+        )
+    jlog.warning("stalled: %s", error)
+    return True
 
 
 def _retry_delay(spec, attempt: int) -> float:

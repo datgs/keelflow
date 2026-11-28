@@ -1,6 +1,7 @@
 """Definition specs — job types, workflows, state machines."""
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Literal
@@ -18,6 +19,34 @@ class JobStatus(str, Enum):
     FAILED = "failed"
     CANCELLED = "cancelled"
     BLOCKED = "blocked"  # waiting on `needs` steps or a human task
+    # Terminal, distinct from FAILED: the job never errored — it is
+    # invalid because its cross-database protection key is absent from
+    # the application (decision 0004). Visible and countable, but needs
+    # no action; revival is manual, never automatic.
+    STALLED = "stalled"
+
+
+#: Application-supplied validation hook (decision 0004). Receives the
+#: protection key and the workflow/job inputs; returns True when the key
+#: exists in the application (the business transaction committed), False
+#: when it is absent. Raising or being unreachable is a third outcome
+#: kind — an infrastructure error that must never be treated as a
+#: negative answer. Hooks must be fast, read-only, and idempotent: the
+#: framework may call them from workers and the reconciliation sweep.
+ValidationHook = Callable[[str, dict[str, Any]], Awaitable[bool]]
+
+
+#: Default grace window: validation negatives younger than this are
+#: re-checked instead of settling the job/run as stalled. The deadline
+#: is measured from activation/creation of the owning run.
+DEFAULT_VALIDATION_GRACE_SECONDS = 3600.0
+
+#: Validation-deferral error marker written to jobs.error when a
+#: negative-inside-grace validation re-schedules the job. The marker
+#: lets the attempt-budget check skip exhaustion for deferral-only
+#: claim consumption — deferrals are bounded by the grace deadline,
+#: never by max_attempts.
+VALIDATION_DEFERRAL = "[validation]"
 
 
 @dataclass(frozen=True)
@@ -127,6 +156,12 @@ class JobTypeSpec:
     # effects are idempotent or reconcilable (docs/reliability.md).
     progress_enabled: bool = False
     progress_report_timeout_seconds: float | None = None
+    # Cross-database protection key (decision 0004): when set, jobs of
+    # this type validate the key through the hook before the handler
+    # runs. Standalone (non-workflow) jobs only — workflow steps inherit
+    # the hook of their workflow definition. None disables validation.
+    validation_hook: ValidationHook | None = None
+    validation_grace_seconds: float | None = None
 
 
 @dataclass(frozen=True)
@@ -143,6 +178,12 @@ class WorkflowDefinition:
     name: str                        # "domain.name@vN"
     steps: tuple[StepSpec, ...]
     inputs_schema: type[BaseModel] | None = None
+    # Cross-database protection key (decision 0004): when set, every
+    # step job validates the run's protection key before executing.
+    # Dormant-run reconciliation uses the same hook. None disables
+    # validation (appropriate for same-database integrations).
+    validation_hook: ValidationHook | None = None
+    validation_grace_seconds: float | None = None
 
 
 @dataclass(frozen=True)
