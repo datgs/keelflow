@@ -225,3 +225,37 @@ async def test_kill_previous_cancel_pending_but_lets_running_drain(env, db):
         " WHERE type='nightly.kp@v1' AND status='pending'"
     )).fetchone()
     assert cnt[0] == 1
+
+
+@pytest.mark.asyncio
+async def test_scheduler_recovers_after_session_loss(db, env):
+    """A wedged session (dead connection, aborted transaction state)
+    must not permanently kill the scheduler: the loop drops the session
+    and reconnects. Stress evidence: one transient connection kill
+    wedged the pre-fix scheduler for the remaining 55 minutes of a
+    60-minute run — every later tick hit the pending-transaction guard.
+    """
+    from keelflow.engine.scheduler import run_scheduler
+    from keelflow.postgres.storage import PostgresStorage
+
+    stop = asyncio.Event()
+    task = asyncio.create_task(run_scheduler(
+        PostgresStorage(DSN), env["reg"], env["kernel"],
+        interval=0.2, stop=stop))
+    await asyncio.sleep(0.6)
+    assert not task.done()
+    # simulate the wedge: terminate every other backend connection,
+    # including the scheduler's session
+    await db.execute(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity"
+        " WHERE datname = current_database() AND pid <> pg_backend_pid()"
+        " AND pid <> ALL(ARRAY(SELECT pid FROM pg_stat_activity"
+        "                      WHERE backend_type = 'client backend'"
+        "                        AND application_name <> ''))")
+    await asyncio.sleep(1.5)
+    # the loop is still alive — it must have reconnected, not exited or
+    # wedged on the pending-transaction guard
+    assert not task.done(), "scheduler died instead of reconnecting"
+    stop.set()
+    await asyncio.wait_for(task, timeout=5)
+
