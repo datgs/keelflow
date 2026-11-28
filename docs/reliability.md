@@ -19,6 +19,9 @@ must own. Proofs referenced are executable tests — see
 | **Bounded crash recovery** — every Native claim consumes one `attempts` slot, including claims abandoned before handler start; claims beyond `max_attempts` settle `failed` + DLQ | Native only; not guaranteed for Chancy before engine dispatch starts | `test_reliability::test_repeated_crash_abandoned_claims_exhaust_to_dlq` |
 | **Lease-safe drain** — `stop(timeout)` keeps renewing in-flight leases through the drain window; a sibling worker cannot steal a draining job | native kernel | `test_reliability::test_graceful_stop_renews_lease_through_drain` |
 | **Worker survives DB loss** — Native claim/maintenance loops reconnect; `run_worker` supervises backend workers | tested paths only; not proof of claim/attempt parity | `test_reliability::test_native_worker_recovers_after_connection_drop`, `test_chancy_pipeline_recovers_after_connection_drop` |
+| **Pre-start cancel terminalizes** — a job carrying `cancel_requested` finishes `cancelled` at claim time through the inverse-conditioned cancel claim, and its owning step advances | job lifecycle | `job_claim_cancel`; `test_engine_hardening::test_cancel_request_honored_at_claim` |
+| **Orphan jobs never execute** — protection-key validation stalls jobs whose key never materializes in the application; negatives inside the grace window defer, hook errors never settle | cross-database job-first integrations (decision 0004) | `test_protection_key` (13 tests) |
+| **Dormant runs self-heal** — the reconciliation sweep activates validated shell runs the application failed to activate | cross-database integrations | `test_protection_key::test_sweep_activates_validated_dormant_run` |
 
 ## What is NOT guaranteed
 
@@ -32,6 +35,11 @@ must own. Proofs referenced are executable tests — see
   model to copy — see `examples/` handlers.
 - **Cross-database atomicity.** A UoW spans one backend transaction.
   Domain data in a different database commits independently.
+  Protection-key validation neutralizes orphan jobs but cannot make
+  the two commits atomic: a crash window always exists between them,
+  closed by validation, stall, and reconciliation instead of by
+  transaction. False-positive stalls (application commit delayed past
+  the deadline) are rare but possible — revival is manual by design.
 - **Permission revocation on queued work.** Permissions are snapshotted
   into `jobs.context` at enqueue; a queued job keeps the permissions it
   was authorized with (`spec/06-context.md`). Design rule, not a bug —

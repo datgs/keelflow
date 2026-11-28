@@ -239,7 +239,13 @@ flowchart TD
     E -->|No, past deadline| H
 ```
 
-**Target design (decision 0004, implementation deferred).**
+**Implementation status:** core mechanism implemented (shell runs,
+idempotent activate, dispatch-time validation with grace window,
+`stalled` terminal state with propagation, reconciliation sweep,
+monitoring overview). See `tests/test_protection_key.py` and
+`examples/protection_key_crossdb.py`. What remains deferred: the
+framework-owned relay contract integration (decision 0003) and
+durable idempotency retention.
 
 Key semantics:
 
@@ -268,8 +274,8 @@ Key semantics:
   deadline) - bounded by the grace window configuration and recoverable through
   manual revive.
 
-**Current implementation:** none of this exists yet. Direct-path integrations
-(same database) never need it - run and business record commit atomically.
+Direct-path integrations (same database) never need any of this — the
+run and the business record commit atomically in one transaction.
 
 ## Use case 6: Deliver internal events through Keelflow EventBus
 
@@ -385,12 +391,13 @@ flowchart TD
 | Call an external provider from a handler | Use case 2: external effect and idempotency | The application owns keys/reconciliation; no atomic transaction spans the provider |
 | Split one business event into independent reactions | Use case 3: independent reactions | Design guidance; Keelflow does not currently fan out subscribers into separate jobs |
 | Job Manager uses a separate database | Use case 4: application outbox + relay | Direction accepted (decision 0003): framework-owned relay + outbox contract + durable idempotency; not yet implemented |
-| Cross-database integration without an outbox | Use case 5: job-first + protection key | Direction accepted (decision 0004): shell runs, validation hook, stalled state, sweep; implementation deferred |
+| Cross-database integration without an outbox | Use case 5: job-first + protection key | Implemented (decision 0004): shell runs, validation hook, stalled state, sweep |
 | React to an event after it commits, without silent loss | Use case 6: `keelflow_outbox` + fan-out jobs | Target design accepted (decision 0002); currently callbacks with no automatic retry |
 | Publish events to another system through a broker | Use case 7: application outbox + relay/CDC | Application-owned integration; not the purpose of the current EventBus |
 
 If you only need internal jobs and Keelflow shares the application's database,
 start with Use case 1 — it is the only integration path implemented today.
 Add an application-side relay/outbox or a protection-key integration only when
-a separate database or broker boundary actually requires one; those directions
-are designed and accepted but deliberately deferred until concrete need.
+a separate database or broker boundary actually requires one. The
+protection-key path is implemented today; the relay contract (decision
+0003) and event fan-out (decision 0002) remain deliberately deferred.

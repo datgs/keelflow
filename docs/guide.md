@@ -831,3 +831,43 @@ claim fencing or bounded attempt accounting for crashes before engine dispatch.
 - [ ] `payload_max_bytes` reviewed for large payloads.
 - [ ] SuperAdmin bound to localhost or behind a proxy — it has **no auth**.
 - [ ] Permissions populated in `JobContext.permissions`; guards rely on it.
+
+## Cross-database integration with protection keys
+
+When the application cannot share a database transaction with Keelflow
+(different database, or a non-PostgreSQL application store), use the
+job-first path from decision 0004:
+
+1. **Create a shell run first** — `wf.start(name, inputs, ctx, uow,
+   shell=True, protection_key=key)`. The run exists in a `dormant`
+   state and dispatches no jobs.
+2. **Commit the application transaction second** — the business record
+   must carry the same protection key.
+3. **Activate explicitly** — `wf.activate(uow, run_id)` after commit.
+   Activation is idempotent; calling it twice is a no-op.
+4. **Implement the validation hook** on the workflow definition —
+   `(protection_key, inputs) -> bool` answering whether the key exists
+   in the application's database. The hook must be fast, read-only,
+   and idempotent: workers and the reconciliation sweep call it.
+5. **Let the sweep heal crashes** — if the application dies before
+   activating, the worker-side reconciliation sweep validates the key
+   and activates the run itself.
+
+Failure semantics to design around:
+
+- If the application transaction never commits, validation negatives
+  defer the job inside the grace window
+  (`validation_grace_seconds` on the workflow definition, default one
+  hour), then the job settles terminal **`stalled`** — visible and
+  countable, distinct from `failed`, needing no action. Revival is
+  manual, never automatic.
+- If the validation hook errors (application unreachable), nothing
+  ever settles: errors are not negative answers. The job defers and
+  recovers when the application returns.
+- `MonitoringService.protection_overview` exposes dormant-run counts
+  and age plus stalled counts. Dormant age growing without activation
+  is the primary health signal for this integration.
+
+Same-database applications never need any of this — `start()` without
+`shell` commits the run in the caller's transaction as before.
+

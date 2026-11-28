@@ -35,7 +35,7 @@ kernel claims job → dispatch(job_id)
   SELECT * FROM keelflow_jobs WHERE id=$1
   if concurrency_key: acquire named lock on hashtext(key)  # serialized exec
   deserialize context + payload; inject job_id into ctx.extra
-  if status in (done | cancelled | failed):                       # re-delivery
+  if status in (done | cancelled | failed | stalled):            # re-delivery
       advance owning step idempotently (if any); never re-run handler
   else:
       run handler.run(ctx, payload) with ctx.uow = dispatch unit of work
@@ -65,6 +65,23 @@ kernel claims job → dispatch(job_id)
   the final delivery needed for engine-side settlement.
 - `timeout_seconds` (per job type) wraps `handler.run` in a deadline;
   `TimeoutError` counts as a failed, retryable attempt.
+- Protection-key validation (decision 0004): jobs belonging to a run
+  carrying a `protection_key` validate it through the workflow's
+  `validation_hook` before the handler runs. Outcomes are three-way:
+  valid proceeds; negative re-schedules inside the grace window
+  (`validation_grace_seconds`, deferrals are bounded by the deadline
+  measured from activation, not by the retry budget) and settles the
+  job terminal `stalled` past the deadline — `stalled` is distinct
+  from `failed`: the job never errored, it is invalid because the
+  application transaction never committed. Stall propagates job →
+  step_run → run terminal outcome `stalled`; downstream steps never
+  dispatch. Hook errors (application unreachable) are never negative
+  answers: they defer without deadline pressure and never settle
+  anything terminal. Shell runs (`start(shell=True)`) are created
+  `dormant` and dispatch nothing until `activate()` — idempotent — or
+  until the reconciliation sweep validates and activates them; the
+  sweep stalls dormant orphans past the same deadline.
+
 - Cancellation is **pre-start by default**. `cancel_requested` is
   honored at claim time: a job carrying the flag finishes `cancelled`
   before the handler runs and its owning step becomes `cancelled`.
