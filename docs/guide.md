@@ -559,23 +559,47 @@ Measured: ~100k rows partition+complete in ~10s locally
 
 ---
 
-## 11. Outbox events
+## 11. Outbox events — publish-time fan-out
 
 ```python
-bus = OutboxEventBus()
-bus.subscribe("order.shipped", my_handler)  # async fn(event, ctx)
+# reactions are ordinary job types declared once at startup
+registry.register_event_fanout(
+    "order.shipped",
+    ["orders.notify_customer@v1", "orders.update_projection@v1"])
 
 async with conn.transaction(), conn.cursor() as cur:
     await bus.publish(DomainEvent(type="order.shipped",
                                   payload={"id": "O-1"}), cur)
-    # event row commits with the domain write — never a phantom event
-
-# delivery: inside the worker process
-run_worker(registry=reg, event_bus=bus)   # dispatches pending rows in a loop
+    # fact + one job row per reaction commit with the domain write —
+    # neither phantom events nor phantom reactions
 ```
 
-Delivery is per-subscriber deduplicated (`keelflow_outbox_deliveries`) —
-handlers still must be idempotent (at-least-once delivery).
+There is no callback dispatcher: each reaction executes as its own job
+with independent retry, timeout, and DLQ. See "Event fan-out" below.
+
+## 11b. Cross-database integration — the framework relay
+
+When the application cannot share a database with the engine, write an
+intent inside your own transaction and let the relay carry it:
+
+```python
+from keelflow.postgres.relay import APP_OUTBOX_DDL, Relay, write_intent
+
+# apply APP_OUTBOX_DDL in the application database once, then:
+async with app_conn.transaction(), app_conn.cursor() as cur:
+    await cur.execute("INSERT INTO orders ...")
+    await write_intent(cur, "order.shipped", {"id": "O-1"})
+    # intent commits atomically with the business write
+
+# relay process (framework-owned, supervisable):
+relay = Relay(app_dsn, storage, registry, jobs)
+await relay.relay_once()   # or run_relay(...) supervised loop
+```
+
+The engine transaction (durable dedup record + fact + fan-out jobs)
+commits before the ack; a crash in between redelivers and
+`keelflow_intent_dedup` absorbs it. Relay failure is visible backlog —
+`relay.outbox_lag()` is the primary health signal.
 
 ## 12. Scheduling
 
