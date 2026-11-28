@@ -36,10 +36,10 @@ These are documentation/authority questions, not new rules:
 - The spec overview is labeled draft even though the repository map calls the
   spec a contract. Decide whether the spec is an accepted normative authority
   before treating every `MUST` there as a release policy.
-- `README.md` uses the phrase “Exactly-once effects” in its design principles,
-  while `docs/reliability.md` scopes exactly-once database state change to the
-  dispatch UoW and explicitly excludes external effects. Review that wording
-  against the intended principle.
+- ~~`README.md` uses the phrase “Exactly-once effects”~~ — resolved
+  2026-11-29: the principle now reads “Transactional effects, at-least-once
+  execution” and points external effects at provider idempotency/reconciliation,
+  matching `docs/reliability.md`.
 - The spec's kernel-agnostic statement must be read together with the accepted
   backend-specific reliability limits; the interface alone does not establish
   conformance or guarantee parity.

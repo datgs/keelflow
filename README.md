@@ -69,11 +69,13 @@ permissions, and transactions.
 1. **Transactional intent is the whole point.** Every caller-facing
    write (`enqueue`, `publish`, `transition`, `start`) takes your
    `tx`/`conn` and commits *with* it. Rollback → nothing leaked.
-2. **Exactly-once effects, at-least-once execution.** The kernel may
+2. **Transactional effects, at-least-once execution.** The kernel may
    redeliver; handlers write domain effects inside the dispatch
    unit of work (`ctx.uow`) which commits with the job finish — so
-   retries are safe, and idempotent-by-construction patterns (natural
-   keys, upserts) cover the rest.
+   in-database effects roll back with failed attempts and retries are
+   safe. External effects (email, payments, webhooks) cannot roll back
+   and may repeat; they need provider idempotency keys or
+   reconciliation (`docs/reliability.md`).
 3. **One Postgres source of truth.** NativeKernel claims and leases jobs
    directly from `keelflow_jobs` by default, behind the kernel port
    (`engine/kernel.py`). Chancy is an explicit opt-in adapter. Workflow,
