@@ -43,6 +43,8 @@ These are documentation/authority questions, not new rules:
 - The spec's kernel-agnostic statement must be read together with the accepted
   backend-specific reliability limits; the interface alone does not establish
   conformance or guarantee parity.
-- Capability handling is not established by this inventory. Each requested
-  capability must be traced through the public API, each backend, and tests
-  before claiming unsupported requests fail explicitly.
+- Capability handling traced 2026-11-29: kernel `priority` and rate
+  `limits` are Chancy-only and Native/SQLite now raise on push instead of
+  silently ignoring them (contract test proves the rejection);  `ConcurrencySpec.max_workers` is rejected at registration. Remaining
+  capability gaps are declared as documented limitations in the kernel
+  docs, not silently accepted behavior.
