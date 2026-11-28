@@ -81,6 +81,9 @@ class SQLiteKernel:
     # ── dispatch push ───────────────────────────────────────────────────
 
     async def push_ex(self, uow, spec: KernelJobSpec):
+        from .native_kernel import _reject_unsupported
+
+        _reject_unsupported(spec)  # same FIFO-only claim semantics
         cursor = _cur(uow)
         await self._push_one(cursor, spec)
         await self.notify_pushed(uow)
@@ -117,8 +120,11 @@ class SQLiteKernel:
             )
 
     async def push_many_ex(self, uow, specs: list[KernelJobSpec]):
+        from .native_kernel import _reject_unsupported
+
         cursor = _cur(uow)
         for spec in specs:
+            _reject_unsupported(spec)
             await self._push_one(cursor, spec)
         await self.notify_pushed(uow)
 
