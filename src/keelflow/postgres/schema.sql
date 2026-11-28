@@ -164,23 +164,16 @@ CREATE TABLE IF NOT EXISTS keelflow_outbox (
     id         BIGSERIAL PRIMARY KEY,
     event_type TEXT NOT NULL,
     payload    JSONB NOT NULL,
-    status     TEXT NOT NULL DEFAULT 'pending'
+    status     TEXT NOT NULL DEFAULT 'published'
                CHECK (status IN ('pending','published','failed')),
     attempts   INT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     published_at TIMESTAMPTZ
 );
-CREATE INDEX IF NOT EXISTS ix_outbox_pending ON keelflow_outbox (id)
-    WHERE status = 'pending';
-
-
--- Per-subscriber delivery log: at-least-once dedup across crashes.
-CREATE TABLE IF NOT EXISTS keelflow_outbox_deliveries (
-    outbox_id  BIGINT NOT NULL REFERENCES keelflow_outbox(id) ON DELETE CASCADE,
-    subscriber TEXT NOT NULL,
-    delivered_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (outbox_id, subscriber)
-);
+-- Publish-time fan-out (decision 0002): rows are pure event facts,
+-- born 'published' in the same transaction as their reaction jobs.
+-- No claim/settle lifecycle and no per-subscriber delivery tracking —
+-- reactions are jobs with their own retry/DLQ.
 
 
 CREATE TABLE IF NOT EXISTS keelflow_audit (

@@ -87,8 +87,8 @@ async def env(kernel_kind):
             " (tag text PRIMARY KEY)")
         await conn.execute("DELETE FROM recovery_probe")
         await conn.execute(
-            "TRUNCATE keelflow_jobs, keelflow_outbox,"
-            " keelflow_outbox_deliveries CASCADE")
+            "TRUNCATE keelflow_jobs, keelflow_outbox"
+            " CASCADE")
     conn = await psycopg.AsyncConnection.connect(DSN, autocommit=True)
     async with conn, open_kernel(kernel_kind) as kernel:
         await declare_default_queue(kernel, kernel_kind, concurrency=2)

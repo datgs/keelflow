@@ -114,7 +114,7 @@ async def db():
         async with Chancy(DSN, prefix=CHANCY_PREFIX) as _k:
             await _k.migrate()
         await conn.execute(
-            "TRUNCATE keelflow_jobs, keelflow_outbox, keelflow_outbox_deliveries,"
+            "TRUNCATE keelflow_jobs, keelflow_outbox,"
             " keelflow_audit, keelflow_step_runs, keelflow_workflow_runs,"
             " keelflow_chunks, keelflow_row_status, keelflow_row_archive, keelflow_dlq,"
             " keelflow_entity_state CASCADE"

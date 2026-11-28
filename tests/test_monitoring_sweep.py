@@ -33,7 +33,7 @@ async def db():
             "TRUNCATE keelflow_jobs, keelflow_step_runs,"
             " keelflow_workflow_runs, keelflow_chunks, keelflow_row_status,"
             " keelflow_row_archive, keelflow_outbox,"
-            " keelflow_outbox_deliveries, keelflow_dlq CASCADE"
+            " keelflow_dlq CASCADE"
         )
         yield conn
 

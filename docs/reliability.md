@@ -22,6 +22,7 @@ must own. Proofs referenced are executable tests — see
 | **Pre-start cancel terminalizes** — a job carrying `cancel_requested` finishes `cancelled` at claim time through the inverse-conditioned cancel claim, and its owning step advances | job lifecycle | `job_claim_cancel`; `test_engine_hardening::test_cancel_request_honored_at_claim` |
 | **Orphan jobs never execute** — protection-key validation stalls jobs whose key never materializes in the application; negatives inside the grace window defer, hook errors never settle | cross-database job-first integrations (decision 0004) | `test_protection_key` (13 tests) |
 | **Dormant runs self-heal** — the reconciliation sweep activates validated shell runs the application failed to activate | cross-database integrations | `test_protection_key::test_sweep_activates_validated_dormant_run` |
+| **No silent event loss** — publish-time fan-out creates one job per declared subscriber in the publishing transaction; reactions retry independently and exhaust into the DLQ | declared event mappings (decision 0002) | `test_events`, `test_engine_hardening::test_failing_reaction_cannot_kill_sibling` |
 
 ## What is NOT guaranteed
 

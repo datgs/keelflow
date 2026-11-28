@@ -14,13 +14,11 @@ possible architectures; it does not establish new product contracts.
   can handle it after commit. “Out” can mean outside the current transaction; it
   does not necessarily mean another service.
 
-In the current Keelflow implementation, `keelflow_jobs` and
-`keelflow_outbox` are separate flows. The event dispatcher does not copy events
-into jobs. **Accepted decision 0002 changes this:** every subscriber reaction
-becomes a real job, created at publish time inside the publishing transaction.
-Decisions 0002-0004 are accepted directions whose implementation is deferred
-until concrete need; sections below mark which parts describe current behavior
-and which describe the accepted target design.
+`keelflow_outbox` stores event facts; `keelflow_jobs` stores work. Since
+decision 0002 shipped, there is no event dispatcher: publishing an event
+creates its reaction jobs at publish time inside the same transaction.
+Decisions 0003 (relay) remains deferred; sections below mark which parts
+describe current behavior and which describe accepted-but-deferred design.
 
 ## Use case 1: Enqueue a job in the business transaction
 
@@ -126,15 +124,12 @@ other effects, but each reaction may need to fail or retry independently.
 into independent units of work. An email failure should not make a projection
 update or CRM sync appear to be the same indivisible operation.
 
-**Accepted design (decision 0002, implementation pending):** this fan-out is a
-framework mechanism. The mapping `event_type → [job types]` is declared
-statically, and at publish time Keelflow inserts one job row per subscriber in
-the same transaction as the event. Missing job creation is impossible by
-construction; a subscriber failure retries independently and exhausts into the
-DLQ instead of silently dying. See use case 5 for the target flow.
-
-**Current implementation:** the EventBus still calls subscribers directly; a
-subscriber failure marks the event `failed` and is not retried automatically.
+**Implemented (decision 0002):** this fan-out is a framework mechanism.
+The mapping `event_type → [job types]` is declared statically on the
+registry, and at publish time Keelflow inserts one job row per subscriber
+in the same transaction as the event. Missing job creation is impossible
+by construction; a subscriber failure retries independently and exhausts
+into the DLQ instead of silently dying. See use case 6.
 
 ## Use case 4: The application and Job Manager use separate databases
 
@@ -285,7 +280,7 @@ reliable — retryable, observable, never silently lost.
 
 <small><em>Real-world example: After an order changes to “paid,” subscribers update the reporting projection, email the customer, and sync the CRM — each as its own retryable job.</em></small>
 
-### Target flow (decision 0002, implementation pending)
+### Implemented flow (decision 0002)
 
 ```mermaid
 flowchart TD
@@ -303,7 +298,7 @@ flowchart TD
     E -->|Yes| G --> H
 ```
 
-**Benefits (target)**
+**Benefits**
 
 - Event and all reaction jobs commit or roll back atomically with the publishing
   transaction; missing job creation is impossible by construction.
@@ -315,7 +310,7 @@ flowchart TD
 - Framework-derived dedup keys `(event_id, job_type)` make re-publish and
   reconcile-heal safe without application effort.
 
-**Limitations (target)**
+**Limitations**
 
 - Publish UoW grows by one insert per subscriber.
 - Subscriber mapping is static; runtime-dynamic subscription is not supported.
@@ -323,14 +318,6 @@ flowchart TD
   transaction — same-database PostgreSQL for the direct path; cross-database
   applications use the relay pattern of use case 4.
 
-### Current implementation (pre-redesign)
-
-The dispatcher calls subscriber callbacks directly: no per-subscriber retry,
-timeout, or job lifecycle. A subscriber exception marks the event `failed` and
-increments `attempts`; the poller only claims `pending` rows, so failed events
-are not retried automatically and no replay API exists. Subscribers must be
-registered in the process running the dispatcher. This is the behavior being
-replaced by decision 0002.
 
 **Relationship to the State Machine:** State Machine transitions and workflow
 triggers do not depend on subscribers. They run directly in their corresponding
@@ -389,10 +376,10 @@ flowchart TD
 |---|---|---|
 | Run background work in the same transaction as application data | Use case 1 | Supported directly |
 | Call an external provider from a handler | Use case 2: external effect and idempotency | The application owns keys/reconciliation; no atomic transaction spans the provider |
-| Split one business event into independent reactions | Use case 3: independent reactions | Design guidance; Keelflow does not currently fan out subscribers into separate jobs |
+| Split one business event into independent reactions | Use case 3: independent reactions | Implemented (decision 0002): publish-time fan-out, one job per reaction |
 | Job Manager uses a separate database | Use case 4: application outbox + relay | Direction accepted (decision 0003): framework-owned relay + outbox contract + durable idempotency; not yet implemented |
 | Cross-database integration without an outbox | Use case 5: job-first + protection key | Implemented (decision 0004): shell runs, validation hook, stalled state, sweep |
-| React to an event after it commits, without silent loss | Use case 6: `keelflow_outbox` + fan-out jobs | Target design accepted (decision 0002); currently callbacks with no automatic retry |
+| React to an event after it commits, without silent loss | Use case 6: `keelflow_outbox` + fan-out jobs | Implemented (decision 0002): reactions are jobs with retry/DLQ |
 | Publish events to another system through a broker | Use case 7: application outbox + relay/CDC | Application-owned integration; not the purpose of the current EventBus |
 
 If you only need internal jobs and Keelflow shares the application's database,

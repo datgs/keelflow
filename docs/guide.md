@@ -871,3 +871,35 @@ Failure semantics to design around:
 Same-database applications never need any of this — `start()` without
 `shell` commits the run in the caller's transaction as before.
 
+## Event fan-out: reactions are jobs
+
+Events published through the `EventBus` are facts written into
+`keelflow_outbox` inside your transaction. Since decision 0002 there is
+no callback dispatcher — every reaction is a real job created in the
+same transaction:
+
+```python
+registry.register_event_fanout(
+    "order.paid@v1",
+    ["orders.notify_customer@v1", "orders.update_projection@v1"],
+)
+
+# inside your business transaction:
+await bus.publish(DomainEvent("order.paid@v1", {"order_id": oid}), cur)
+```
+
+What you get:
+
+- The outbox fact row plus one job row per declared type commit or roll
+  back together — a missing reaction is impossible by construction.
+- Each reaction has its own retry policy, timeout, and DLQ. A failing
+  reaction cannot kill its siblings, and its failure is visible in the
+  DLQ instead of disappearing.
+- Dedup keys are framework-derived (`ev:{type}:{outbox_id}:{job_type}`):
+  republishing the same event fact cannot duplicate a non-terminal
+  reaction.
+- The static mapping must be registered before publishing — unknown job
+  types fail at registration time, not silently at runtime.
+- Reaction payloads carry `event_type`, `outbox_id`, and the event
+  payload under `event`.
+

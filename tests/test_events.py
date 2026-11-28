@@ -64,8 +64,8 @@ async def db():
     async with conn:
         await apply_async(conn)
         await conn.execute(
-            "TRUNCATE keelflow_jobs, keelflow_outbox,"
-            " keelflow_outbox_deliveries CASCADE"
+            "TRUNCATE keelflow_jobs, keelflow_outbox"
+            " CASCADE"
         )
         HANDLED.clear()
         yield conn
