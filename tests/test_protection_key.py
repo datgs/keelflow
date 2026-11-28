@@ -56,6 +56,7 @@ CALLS: list[str] = []
 
 class In(BaseModel):
     x: int = 0
+    protection_key: str | None = None
 
 
 class OkH(JobHandler):
@@ -410,3 +411,51 @@ async def test_sweep_unkeyed_shell_left_alone(env, db):
     assert counts["unkeyed"] == 1 and counts["stalled"] == 0
     status, _ = await _run_row(db, ref.id)
     assert status == "dormant"
+
+
+# ── standalone (non-workflow) protection keys ──────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_standalone_job_validates_key_from_payload(env, db):
+    """Standalone jobs carry the protection key in their payload and
+    validate through the job type's hook — same three-way semantics."""
+    keys = env["keys"]
+    env["reg"].register_job_type(JobTypeSpec(
+        type="t.protected@v1", input_schema=In, handler=OkH,
+        validation_hook=keys.hook, validation_grace_seconds=0.5))
+    async with (await _conn(autocommit=False)) as conn, \
+            conn.transaction(), conn.cursor() as cur:
+        ref = await env["jobs"].builder("t.protected@v1") \
+            .context(JobContext(actor=Actor.user("u1"))) \
+            .payload({"x": 1, "protection_key": "KS-1"}) \
+            .enqueue(cur)
+    keys.present.add("KS-1")
+    await worker_mod.dispatch(ref.id)
+    row = await (await db.execute(
+        "SELECT status FROM keelflow_jobs WHERE id=%s", (ref.id,))).fetchone()
+    assert row[0] == "done"
+
+
+@pytest.mark.asyncio
+async def test_standalone_orphan_stalls_past_deadline(env, db):
+    keys = env["keys"]
+    env["reg"].register_job_type(JobTypeSpec(
+        type="t.protected@v1", input_schema=In, handler=OkH,
+        validation_hook=keys.hook, validation_grace_seconds=0.5))
+    async with (await _conn(autocommit=False)) as conn, \
+            conn.transaction(), conn.cursor() as cur:
+        ref = await env["jobs"].builder("t.protected@v1") \
+            .context(JobContext(actor=Actor.user("u1"))) \
+            .payload({"x": 1, "protection_key": "KS-2"}) \
+            .enqueue(cur)
+    await db.execute(
+        "UPDATE keelflow_jobs SET created_at=%s WHERE id=%s",
+        (datetime.now(UTC) - timedelta(seconds=3600), ref.id))
+    keys.present.clear()
+    await worker_mod.dispatch(ref.id)
+    row = await (await db.execute(
+        "SELECT status FROM keelflow_jobs WHERE id=%s", (ref.id,))).fetchone()
+    assert row[0] == "stalled"
+    assert CALLS == []
+
