@@ -131,24 +131,42 @@ async def tick(
 
 async def run_scheduler(
     storage: Storage, registry: Registry, kernel,
-    *, interval: float = 30.0, stop=None, session=None,
+    *, interval: float = 30.0, stop=None,
 ) -> None:
-    own = session is None
-    if session is None:
-        session = await storage.connect()
+    """Scheduler supervision loop. Owns its session: a failed tick can
+    leave the connection inside an aborted transaction, wedging every
+    later tick on the pending-transaction guard — so failure drops and
+    reconnects the session. A recovery loop that cannot recover is not
+    recovery (same principle as the reconcile sweep)."""
     try:
-        while not (stop and stop.is_set()):
+        session = await storage.connect()
+    except Exception:
+        log.exception("scheduler connect failed")
+        return
+    while not (stop and stop.is_set()):
+        try:
+            async with session.begin() as uow:
+                n = await tick(uow, storage, registry, kernel,
+                               interval=interval)
+        except Exception:
+            log.exception("scheduler tick failed")
+            n = 0
             try:
-                async with session.begin() as uow:
-                    n = await tick(uow, storage, registry, kernel,
-                                   interval=interval)
+                await session.close()
+            except Exception as close_exc:  # noqa: BLE001 - cleanup
+                log.debug("session close failed (best effort): %s",
+                          close_exc)
+            try:
+                session = await storage.connect()
             except Exception:
-                log.exception("scheduler tick failed")
-                n = 0
-            await asyncio.sleep(interval if n == 0 else 0)
-    finally:
-        if own:
-            await session.close()
+                log.exception("scheduler reconnect failed")
+                await asyncio.sleep(interval)
+                continue
+        await asyncio.sleep(interval if n == 0 else 0)
+    try:
+        await session.close()
+    except Exception as close_exc:  # noqa: BLE001 - cleanup
+        log.debug("session close failed (best effort): %s", close_exc)
 
 
 # ── helpers ───────────────────────────────────────────────────────────────
