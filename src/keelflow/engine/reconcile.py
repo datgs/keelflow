@@ -122,17 +122,30 @@ async def reconcile_dormant(
     logs and retries next interval, never kills the worker.
     """
     interval = SWEEP_INTERVAL_SECONDS if interval is None else interval
-    session = await storage.connect()
+    # Connection failures must never kill the worker: without shell
+    # workflows there is nothing to reconcile, and with them the pass
+    # simply retries next interval — same containment as the event
+    # dispatcher and maintenance loops.
+    session = None
     try:
         while not (stop and stop.is_set()):
+            busy = False
             try:
+                if session is None:
+                    session = await storage.connect()
                 counts = await reconcile_dormant_once(
                     session, storage, registry, kernel)
                 busy = any(counts[k] for k in
                            ("activated", "stalled", "deferred"))
             except Exception:
                 log.exception("dormant reconciliation pass failed")
-                busy = False
+                if session is not None:
+                    try:
+                        await session.close()
+                    except Exception:  # noqa: BLE001 - cleanup best effort
+                        pass
+                    session = None
             await asyncio.sleep(interval if not busy else 0)
     finally:
-        await session.close()
+        if session is not None:
+            await session.close()
