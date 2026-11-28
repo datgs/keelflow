@@ -63,10 +63,36 @@ actor was already authorized. Transition validity still applies.
 `allowed_actions(entity, actor)` returns actions the actor may take
 from current state (guard-filtered).
 
-## Events (transactional outbox)
+## Events (transactional outbox + publish-time fan-out)
 
-- `EventBus.publish(tx, event_type, payload)` — INSERT outbox row in
-  caller's TX. Rollback → no event (invariant #1).
-- `dispatch_events(conn)` polls unpublished rows; each subscriber's
-  delivery is recorded in `keelflow_outbox_deliveries (event_id,
-  subscriber)` — unique → dedup, at-least-once per subscriber.
+- `EventBus.publish(tx, event_type, payload)` — INSERT the outbox fact
+  row AND one job row per declared subscriber in the caller's TX
+  (decision 0002). Rollback → neither fact nor jobs exist
+  (invariant #1). There is no dispatcher: reactions are jobs with
+  their own retry/timeout/DLQ.
+- Subscriber mapping is static: `register_event_fanout(event_type,
+  [job_types])` with registration-time validation; wildcard `"*"` merges
+  into every event. Reaction payload = `{event_type, outbox_id, event}`;
+  dedup key = `ev:{event_type}:{outbox_id}:{job_type}` — republishing
+  the same fact cannot duplicate a non-terminal reaction.
+- Engine-emitted events (`job.enqueued`, `job.scheduled`, `wait.opened`)
+  insert facts directly and do not fan out; applications publish domain
+  events for reactions.
+
+## Cross-database relay (decision 0003)
+
+For applications that cannot share a transaction with the engine
+database, Keelflow owns the application outbox contract and the relay:
+
+- Contract: `keelflow_app_outbox(intent_id pk, type, payload,
+  created_at, acked_at)` in the APPLICATION database;
+  `write_intent(cursor, type, payload)` inside the business
+  transaction.
+- Relay ordering: engine transaction (dedup record + fact + fan-out
+  jobs, all-or-nothing) commits FIRST, ack second. Crash in between
+  redelivers; `keelflow_intent_dedup` (engine database) absorbs it even
+  after jobs turn terminal — durable idempotency beyond the
+  non-terminal dedup window.
+- Failure mode is visible backlog, never loss: outbox lag (unacked
+  count, oldest age) is the primary health signal. Prune only acked
+  rows past a horizon, on every pass including empty ones.
