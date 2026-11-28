@@ -144,11 +144,17 @@ siblings (rewrite of the old isolation test into the new semantics).
 
 - [x] Design discussion and accepted decision 0002
 - [x] Execution plan written
-- [ ] F1 Static mapping registration
-- [ ] F2 Outbox insert returns id
-- [ ] F3 Publish-time fan-out
-- [ ] F4 Schema/lifecycle cleanup
-- [ ] F5 Docs and examples
+- [x] F1 Static mapping registration — `register_event_fanout` with
+  registration-time validation and wildcard merging
+- [x] F2 Outbox insert returns id
+- [x] F3 Publish-time fan-out — atomic fact+jobs, framework dedup keys,
+  callback dispatcher retired; `test_events` rewritten (6 passed),
+  DLQ isolation test rewritten
+- [x] F4 Schema/lifecycle cleanup — alembic 0012 drops delivery
+  tracking, rows born published
+- [x] F5 Docs and examples — use-cases/guide/reliability updated;
+  `examples/event_fanout.py` verified end-to-end with a failing
+  reaction landing in the DLQ while siblings complete
 
 ## Decisions
 
