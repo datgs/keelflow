@@ -177,12 +177,21 @@ after deadline; hook down → nothing stalls.
 
 - [x] Design discussion and accepted decision 0004
 - [x] Decision record written (`docs/decisions/0004-cross-db-protection-key.md`)
-- [ ] T1 Schema and status model
-- [ ] T2 Validation hook contract and registry
-- [ ] T3 Shell runs and activate API
-- [ ] T4 Dispatch-time validation
-- [ ] T5 Reconciliation sweep
-- [ ] T6 Observability, CLI, documentation
+- [x] T1 Schema and status model — alembic 0011, `stalled`/`dormant`
+  states, purge predicates audited; found and fixed a pre-existing
+  pre-start-cancel bug (`job_claim_cancel`)
+- [x] T2 Validation hook contract — on `JobTypeSpec`/`WorkflowDefinition`;
+  three outcome kinds enforced in dispatch and sweep
+- [x] T3 Shell runs and activate API — dormant creation, idempotent
+  activate, first advance inside caller UoW
+- [x] T4 Dispatch-time validation — deferral inside grace, stall past
+  deadline with propagation, hook errors never settle;
+  `tests/test_protection_key.py` 13 passed
+- [x] T5 Reconciliation sweep — `engine/reconcile.py`, wired into worker
+  supervision; sweep acceptance tests passed
+- [x] T6 Observability, CLI, documentation — `ops_protection_overview`,
+  reliability/spec/guide/use-cases updated; cross-database demo
+  (`examples/protection_key_crossdb.py`) verified end-to-end
 
 ## Decisions
 
@@ -195,7 +204,7 @@ after deadline; hook down → nothing stalls.
 
 ## Validation
 
-- Focused proof: per-task fault-injection tests (crash windows, hook outage,
+- Focused proof: per-task fault-injection tests (DONE: 13/13 passed) (crash windows, hook outage,
   race timing) on disposable databases — never test-owned shared state.
 - Integration or end-to-end proof: cross-database scenario — job-first creation,
   application commit delayed/never happens/rollback — observed through the
