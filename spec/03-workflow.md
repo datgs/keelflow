@@ -47,13 +47,18 @@ When no step is `pending|claimed|running|blocked` the run terminalizes:
 | a human step done with `outputs.decision == "reject"` | `done` | `rejected` |
 | any step `failed` | `failed` | `failed` |
 | any step `cancelled` (none failed) | `cancelled` | `cancelled` |
+| any step `stalled` | `stalled` | `stalled` |
 
 `terminal_outcome` is written in the **same transaction** that sets the
 run's terminal status, together with the trigger callback below.
 `rejected` is business rejection — a deliberate human verdict, not a
 technical failure; it does not consume retries. `cancelled` maps to the
 trigger's `on_failed` action (it is a terminal failure from the
-entity's perspective).
+entity's perspective). `stalled` (decision 0004) means the run's
+protection key never materialized in the application — the workflow
+is invalid, not erroneous; it propagates one-way (job → step → run),
+downstream steps never dispatch, revival is manual, and like
+`cancelled` it maps to `on_failed` for trigger purposes.
 
 ## Advance safety rules
 
