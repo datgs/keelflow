@@ -539,22 +539,8 @@ class Storage(Protocol):
 
     async def outbox_insert(
         self, uow: UnitOfWork, event_type: str, payload: dict[str, Any]
-    ) -> None: ...
-
-    async def outbox_claim_next(self, uow: UnitOfWork) -> dict[str, Any] | None:
-        """Claim one pending row (skip-locked semantics)."""
-        ...
-
-    async def delivery_seen(
-        self, uow: UnitOfWork, outbox_id: Any, subscriber: str
-    ) -> bool: ...
-
-    async def delivery_mark(
-        self, uow: UnitOfWork, outbox_id: Any, subscriber: str
-    ) -> None: ...
-
-    async def outbox_settle(self, uow: UnitOfWork, outbox_id: Any, status: str) -> None:
-        """published → terminal; failed → attempts+1 (caller chose)."""
+    ) -> int:
+        """Insert the event fact; returns its id for fan-out linkage."""
         ...
 
     # ── monitoring / ops ─────────────────────────────────────────

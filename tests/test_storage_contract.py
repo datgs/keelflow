@@ -10,7 +10,7 @@ The proofs pin the port's semantics, not Postgres specifics:
 - nested scopes are savepoints (child failure keeps parent writes);
 - job lifecycle: insert (dedup) → load → mark_running → finish;
 - runs/steps bookkeeping round-trips;
-- outbox claim/settle + per-subscriber delivery dedup;
+- outbox insert returns fact id (publish-time fan-out era);
 - entity state ensure/transition/version;
 - bulk partition + row/chunk bookkeeping.
 """
@@ -307,17 +307,20 @@ async def test_audit_record_and_trace(storage, session):
 
 
 @pytest.mark.asyncio
-async def test_outbox_claim_settle_delivery_dedup(storage, session):
+async def test_outbox_insert_returns_fact_id(storage, session):
+    """Outbox rows are event facts (decision 0002): born published,
+    id returned for fan-out linkage. No claim/settle lifecycle exists
+    anymore — reactions are jobs created in the same UoW."""
     async with session.begin() as uow:
-        await storage.outbox_insert(uow, "e@v1", {"a": 1})
-        row = await storage.outbox_claim_next(uow)
-        assert row["event_type"] == "e@v1"
-        assert await storage.delivery_seen(uow, row["id"], "sub1") is False
-        await storage.delivery_mark(uow, row["id"], "sub1")
-        await storage.outbox_settle(uow, row["id"], "published")
-    async with session.begin() as uow:
-        assert await storage.delivery_seen(uow, row["id"], "sub1") is True
-        assert await storage.outbox_claim_next(uow) is None
+        rid = await storage.outbox_insert(uow, "e@v1", {"a": 1})
+        assert isinstance(rid, int) and rid > 0
+        cur = storage._cur(uow)
+        await cur.execute(
+            "SELECT status, published_at FROM keelflow_outbox WHERE id=%s",
+            (rid,))
+        row = await cur.fetchone()
+    assert row["status"] == "published"
+    assert row["published_at"] is not None
 
 
 # ── dlq ──────────────────────────────────────────────────────────────────

@@ -165,15 +165,15 @@ class WorkflowService(Protocol):
     async def resume_step(self, run_id: str, step_id: str, ctx: JobContext) -> None: ...
 
 
-class EventHandler(Protocol):
-    async def __call__(self, event: DomainEvent, ctx: JobContext) -> None: ...
-
-
 class EventBus(Protocol):
-    """Transactional outbox — publish inside the same TX as the data change."""
+    """Transactional events with publish-time fan-out (decision 0002).
+
+    publish writes the event fact and one reaction job per declared
+    subscriber inside the same transaction — reactions are jobs, never
+    in-process callbacks. The mapping lives in the static registry.
+    """
 
     async def publish(self, event: DomainEvent, uow) -> None: ...
-    def subscribe(self, event_type: str, handler: EventHandler) -> None: ...
 
 
 class StateMachineService(Protocol):

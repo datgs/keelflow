@@ -24,6 +24,7 @@ class InMemoryRegistry(Registry):
         self._workflows: dict[str, WorkflowDefinition] = {}
         self._state_machines: dict[str, StateMachineDefinition] = {}
         self._permissions: set[str] = set(self.ENGINE_PERMISSIONS)
+        self._event_fanout: dict[str, tuple[str, ...]] = {}
 
     def register_permission(self, permission: str) -> None:
         """Declare a permission string that specs may reference.
@@ -66,6 +67,29 @@ class InMemoryRegistry(Registry):
 
     def register_workflow(self, defn: WorkflowDefinition) -> None:
         self._workflows[defn.name] = defn
+
+    def register_event_fanout(
+        self, event_type: str, job_types: tuple[str, ...] | list[str]
+    ) -> None:
+        """Declare the publish-time fan-out mapping (decision 0002):
+        publishing `event_type` creates one job per listed job type in
+        the same transaction. `"*"` entries apply to every event type.
+
+        Every referenced job type must already be registered — an
+        unknown reference is a deployment error that must fail here,
+        not silently produce missing reactions at publish time.
+        """
+        for t in job_types:
+            if t not in self._job_types:
+                raise ValueError(
+                    f"event fanout for {event_type!r} references"
+                    f" unregistered job type {t!r}")
+        self._event_fanout[event_type] = tuple(job_types)
+
+    def event_fanout(self, event_type: str) -> tuple[str, ...]:
+        """Job types declared for this event (specific + wildcard)."""
+        return (self._event_fanout.get(event_type, ())
+                + self._event_fanout.get("*", ()))
 
     def register_state_machine(self, defn: StateMachineDefinition) -> None:
         for t in defn.transitions:

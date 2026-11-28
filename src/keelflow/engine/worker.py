@@ -514,7 +514,6 @@ def run_worker(
     storage: Storage | None = None,
     queues: list[chancy.Queue] | None = None,
     prefix: str = "keelflow_kernel_",
-    event_bus=None,
 ) -> None:
     """Run a kernel worker claiming keelflow jobs. Blocks until SIGINT/SIGTERM.
 
@@ -527,7 +526,9 @@ def run_worker(
     `NativeKernel`, `SQLiteKernel`): the helper configures dispatch,
     migrates and starts the worker through the port — it never closes a
     caller-owned kernel. `queues` is Chancy-only configuration and is
-    rejected for other backends.
+    rejected for other backends. Event delivery needs no dispatcher:
+    publish-time fan-out creates reaction jobs inside the publishing
+    transaction (decision 0002).
 
     Equivalent of `python -m keelflow.engine.worker`.
     """
@@ -566,7 +567,7 @@ def run_worker(
                     eager_polling=True)
             ]:
                 await port.declare_queue(q, upsert=True)
-        await _run_supervised(storage, event_bus, port.create_worker)
+        await _run_supervised(storage, port.create_worker)
 
     async def _run() -> None:
         if kernel is None:
@@ -581,7 +582,7 @@ def run_worker(
     asyncio.run(_run())
 
 
-async def _run_supervised(storage, event_bus, worker_factory,
+async def _run_supervised(storage, worker_factory,
                           restart_delay: float = 2.0) -> None:
     """Run a kernel worker under supervision: a dead worker (transient
     DB loss, broker fault, plugin crash) is stopped and replaced by a
@@ -627,11 +628,6 @@ async def _run_supervised(storage, event_bus, worker_factory,
     tasks = [asyncio.ensure_future(_supervise()),
              asyncio.ensure_future(
                  worker_heartbeat_loop(storage, stop=stop))]
-    if event_bus is not None:
-        from .events import dispatch_events
-
-        tasks.append(asyncio.ensure_future(
-            dispatch_events(event_bus, storage)))
     # Dormant-run reconciliation (decision 0004): corrects cheaply even
     # when no shell run exists — the batch query returns empty and the
     # loop idles at its interval.

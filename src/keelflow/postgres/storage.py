@@ -501,11 +501,21 @@ class PostgresStorage(Storage):
 
     async def outbox_insert(
         self, uow: UnitOfWork, event_type: str, payload: dict[str, Any]
-    ) -> None:
-        await self._conn(uow).execute(
-            "INSERT INTO keelflow_outbox (event_type, payload) VALUES (%s, %s)",
+    ) -> int:
+        """Insert the event fact and return its id. Rows are facts, not
+        work items (decision 0002): they are born 'published' — the
+        fan-out jobs carry the actual reactions in the same UoW."""
+        cur = await self._conn(uow).execute(
+            "INSERT INTO keelflow_outbox (event_type, payload, status,"
+            " published_at) VALUES (%s, %s, 'published', now())"
+            " RETURNING id",
             (event_type, json.dumps(payload, default=json_default)),
         )
+        row = await cur.fetchone()
+        if row is None:  # RETURNING always yields a row; defensive
+            raise RuntimeError("outbox insert returned no id")
+        rid = row["id"] if isinstance(row, dict) else row[0]
+        return int(rid)
 
     # ── dlq ──────────────────────────────────────────────────────
 
@@ -1249,51 +1259,6 @@ class PostgresStorage(Storage):
         return await cur.fetchall()
 
     # ── events / outbox ──────────────────────────────────────────
-
-    async def outbox_claim_next(self, uow: UnitOfWork) -> dict[str, Any] | None:
-        cur = self._cur(uow)
-        await cur.execute(
-            "SELECT id, event_type, payload, attempts FROM keelflow_outbox"
-            " WHERE status='pending' ORDER BY id LIMIT 1"
-            " FOR UPDATE SKIP LOCKED",
-        )
-        return await cur.fetchone()
-
-    async def delivery_seen(
-        self, uow: UnitOfWork, outbox_id: Any, subscriber: str
-    ) -> bool:
-        cur = self._cur(uow)
-        await cur.execute(
-            "SELECT 1 FROM keelflow_outbox_deliveries"
-            " WHERE outbox_id=%s AND subscriber=%s",
-            (outbox_id, subscriber),
-        )
-        return await cur.fetchone() is not None
-
-    async def delivery_mark(
-        self, uow: UnitOfWork, outbox_id: Any, subscriber: str
-    ) -> None:
-        await self._conn(uow).execute(
-            "INSERT INTO keelflow_outbox_deliveries (outbox_id, subscriber)"
-            " VALUES (%s, %s) ON CONFLICT DO NOTHING",
-            (outbox_id, subscriber),
-        )
-
-    async def outbox_settle(
-        self, uow: UnitOfWork, outbox_id: Any, status: str
-    ) -> None:
-        if status == "published":
-            await self._conn(uow).execute(
-                "UPDATE keelflow_outbox SET status='published',"
-                " published_at=now() WHERE id=%s",
-                (outbox_id,),
-            )
-        else:
-            await self._conn(uow).execute(
-                "UPDATE keelflow_outbox SET status='failed',"
-                " attempts=attempts+1 WHERE id=%s",
-                (outbox_id,),
-            )
 
     # ── monitoring / ops ─────────────────────────────────────────
 

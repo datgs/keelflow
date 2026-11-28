@@ -1,123 +1,119 @@
-"""EventBus + outbox dispatcher (T13).
+"""EventBus with publish-time fan-out (decision 0002).
 
-`EventBus.publish` writes an outbox row inside the caller's unit of work
-— if the UoW rolls back, no event exists (must-prove #2).
+`EventBus.publish` writes the event fact into `keelflow_outbox` AND one
+job row per declared subscriber — inside the caller's unit of work.
+Missing reactions are impossible by construction: a crash rolls back
+the event and its jobs together; a commit exposes both.
 
-A background `dispatch_events` loop (run alongside the worker) claims
-pending outbox rows one unit of work at a time and calls each
-subscriber. Delivery is at-least-once: `keelflow_outbox_deliveries`
-records (outbox_id, subscriber) so a crash between handler success and
-the mark-published write doesn't redeliver to the same subscriber.
+Subscribers are not callbacks. Every reaction is a real job with its
+own retry policy, timeout, and DLQ — a failing reaction can neither
+kill siblings nor disappear silently (no-silent-loss). The mapping is
+declared statically on the registry (`register_event_fanout`) so any
+process can compute the expected fan-out set, which makes the
+expected-vs-actual surface auditable.
 
-Subscribers are keyed by `f"{module}.{qualname}"`; two different handlers
-registered under the same key share a delivery record.
+Dedup keys are framework-derived — `ev:{event_type}:{outbox_id}:{job_type}`
+— so republishing the same committed event or reconcile-healing cannot
+duplicate a non-terminal reaction job.
+
+The old in-process callback dispatcher is retired: there is no
+`dispatch_once`/`dispatch_events` anymore, and outbox rows are pure
+event facts (audit/reconcile surface), not work items.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
+import uuid
+from datetime import UTC, datetime
 
-from ..sdk import DomainEvent, EventBus, EventHandler, JobContext, Storage
+from ..sdk import DomainEvent, EventBus, JobInsert
+from .context import ctx_to_dict
+from .kernel import dispatch_spec
 
 log = logging.getLogger("keelflow.events")
 
 
 class OutboxEventBus(EventBus):
-    def __init__(self, storage: Storage) -> None:
+    """Transactional event bus with publish-time fan-out.
+
+    Requires the registry (static fan-out mapping) and the job service
+    (kernel + storage) — a bus that cannot create reaction jobs would
+    silently lose reactions, violating no-silent-loss.
+    """
+
+    def __init__(self, storage, registry, jobs) -> None:
         self._storage = storage
-        self._subscribers: dict[str, dict[str, EventHandler]] = {}
+        self._registry = registry
+        self._jobs = jobs
 
     @property
-    def storage(self) -> Storage:
+    def storage(self):
         return self._storage
 
-    async def publish(self, event: DomainEvent, uow) -> None:
-        await self._storage.outbox_insert(uow, event.type, {
+    async def publish(self, event: DomainEvent, uow, ctx=None) -> None:
+        """Write the event fact and fan out reaction jobs atomically.
+
+        Caller owns the UoW — all inserts commit or roll back with the
+        publisher's transaction. `ctx` is the publishing context; when
+        omitted a system context is used for the fan-out jobs.
+        """
+        from ..sdk import Actor, JobContext
+
+        outbox_id = await self._storage.outbox_insert(uow, event.type, {
             "payload": event.payload,
             "occurred_at": (
                 event.occurred_at.isoformat() if event.occurred_at else None
             ),
         })
+        job_types = self._fanout(event.type)
+        if not job_types:
+            return
+        parent_ctx = ctx or JobContext(actor=Actor.system())
+        for job_type in job_types:
+            spec = self._registry.job_type(job_type)
+            job_id = uuid.uuid4()
+            payload = {
+                "event_type": event.type,
+                "outbox_id": outbox_id,
+                "event": event.payload,
+            }
+            child_ctx = JobContext(
+                actor=Actor.job(str(job_id), via=parent_ctx.actor),
+                tenant_id=parent_ctx.tenant_id,
+                correlation_id=parent_ctx.correlation_id,
+                permissions=parent_ctx.permissions,
+                extra={"job_id": str(job_id)},
+            )
+            now = datetime.now(UTC)
+            dedup_key = f"ev:{event.type}:{outbox_id}:{job_type}"
+            landed = await self._storage.job_insert(uow, JobInsert(
+                id=str(job_id),
+                type=job_type,
+                payload=payload,
+                context=ctx_to_dict(child_ctx),
+                max_attempts=spec.retry.max_attempts,
+                run_at=now,
+                unique_key=dedup_key,
+            ))
+            if landed != str(job_id):
+                # dedup collision — a non-terminal reaction already
+                # exists (republish or reconcile-heal); never duplicate.
+                log.info("fan-out dedup: %s already exists for %s",
+                         job_type, dedup_key)
+                continue
+            await self._jobs.kernel.push_ex(
+                uow,
+                dispatch_spec(
+                    job_id=job_id,
+                    max_attempts=spec.retry.max_attempts,
+                    scheduled_at=now,
+                    meta={"job_id": str(job_id), "type": job_type},
+                ),
+            )
 
-    def subscribe(self, event_type: str, handler: EventHandler) -> None:
-        key = f"{getattr(handler, '__module__', '')}.{getattr(handler, '__qualname__', repr(handler))}"
-        self._subscribers.setdefault(event_type, {})[key] = handler
+    def _fanout(self, event_type: str) -> tuple[str, ...]:
+        fanout = getattr(self._registry, "event_fanout", None)
+        if fanout is None:
+            return ()
+        return fanout(event_type)
 
-    def subscribers_for(self, event_type: str) -> dict[str, EventHandler]:
-        subs = dict(self._subscribers.get(event_type, {}))
-        subs.update(self._subscribers.get("*", {}))
-        return subs
-
-
-async def dispatch_once(
-    session, storage: Storage, bus: OutboxEventBus, *, limit: int = 50
-) -> int:
-    """Claim and deliver up to `limit` pending outbox rows.
-
-    Each row is claimed in its own unit of work so locks are released
-    per delivery and multiple dispatchers can run concurrently without
-    double-delivering.
-    """
-    delivered = 0
-    for _ in range(limit):
-        async with session.begin() as uow:
-            row = await storage.outbox_claim_next(uow)
-        if row is None:
-            break
-        delivered += await _deliver_row(session, storage, bus, row)
-    return delivered
-
-
-async def _deliver_row(session, storage: Storage, bus: OutboxEventBus,
-                       row) -> int:
-    subs = bus.subscribers_for(row["event_type"])
-    event = DomainEvent(
-        type=row["event_type"],
-        payload=(row["payload"] or {}).get("payload", row["payload"] or {}),
-    )
-    ctx = JobContext(actor=_system_actor())
-    failed = False
-    for key, handler in subs.items():
-        async with session.begin() as uow:
-            seen = await storage.delivery_seen(uow, row["id"], key)
-        if seen:
-            continue
-        try:
-            await handler(event, ctx)
-        except Exception:
-            # Continue to other subscribers: one bad subscriber must not
-            # head-of-line-block the rest (retry handles it next pass).
-            log.exception("event %s delivery to %s failed", row["id"], key)
-            failed = True
-            continue
-        async with session.begin() as uow:
-            await storage.delivery_mark(uow, row["id"], key)
-    async with session.begin() as uow:
-        await storage.outbox_settle(
-            uow, row["id"], "failed" if failed else "published")
-    return 0 if failed else 1
-
-
-async def dispatch_events(
-    bus: OutboxEventBus, storage: Storage, *, interval: float = 2.0,
-    stop=None,
-) -> None:
-    """Poll pending outbox rows and deliver to subscribers. Runs forever;
-    stop via the optional asyncio.Event or task cancellation."""
-    session = await storage.connect()
-    try:
-        while not (stop and stop.is_set()):
-            try:
-                n = await dispatch_once(session, storage, bus)
-            except Exception:
-                log.exception("outbox dispatch failed")
-                n = 0
-            await asyncio.sleep(interval if n == 0 else 0)
-    finally:
-        await session.close()
-
-
-def _system_actor():
-    from ..sdk import Actor
-
-    return Actor.system()

@@ -984,35 +984,58 @@ async def test_due_at_set_and_escalated(env, db):
     assert row[0] == "role:lead"
 
 
-# ── outbox subscriber isolation ───────────────────────────────────────────
+# ── fan-out reaction isolation (decision 0002) ─────────────────────────────
 
 
 @pytest.mark.asyncio
-async def test_outbox_bad_subscriber_does_not_block_others(db):
-    from keelflow.engine.events import OutboxEventBus, dispatch_once
+async def test_failing_reaction_cannot_kill_sibling(env, db):
+    """Publish-time fan-out: one reaction job failing permanently lands
+    in the DLQ on its own — the sibling reaction completes, and the
+    failure is visible in the DLQ instead of silently lost (the exact
+    loss class the old callback dispatcher had)."""
+    from keelflow.engine.events import OutboxEventBus
     from keelflow.sdk.services import DomainEvent
 
-    calls = []
+    class FailH(JobHandler):
+        async def run(self, ctx, payload):
+            raise RuntimeError("reaction down")
 
-    async def bad(event, ctx):
-        raise RuntimeError("subscriber down")
-
-    async def good(event, ctx):
-        calls.append(event.payload)
-
-    bus = OutboxEventBus(PostgresStorage(DSN))
-    bus.subscribe("e.t@v1", bad)
-    bus.subscribe("e.t@v1", good)
+    env["reg"].register_job_type(JobTypeSpec(
+        type="t.failreact@v1", input_schema=In, handler=FailH,
+        retry=RetryPolicy(max_attempts=1, base_seconds=0.01,
+                          jitter=False)))
+    env["reg"].register_event_fanout(
+        "e.t@v1", ["t.failreact@v1", "t.ok@v1"])
+    env["reg"].register_event_fanout("e.t@v1", ["t.failreact@v1", "t.ok@v1"])
+    bus = OutboxEventBus(PostgresStorage(DSN), env["reg"], env["jobs"])
 
     async with (
         await _conn(autocommit=False) as conn,
         conn.transaction(),
         conn.cursor() as cur,
     ):
-            await bus.publish(DomainEvent(type="e.t@v1", payload={"a": 1}), cur)
+        await bus.publish(DomainEvent(type="e.t@v1", payload={"a": 1}), cur)
 
-    sess = await PostgresStorage(DSN).connect()
-    n = await dispatch_once(sess, PostgresStorage(DSN), bus)
-    await sess.close()
-    assert n == 0  # event stays 'failed' — one subscriber raised
-    assert calls == [{"a": 1}]  # but the good subscriber still ran
+    jobs = await (await db.execute(
+        "SELECT j.id, j.type, s.id FROM keelflow_jobs j"
+        " LEFT JOIN keelflow_step_runs s ON s.job_id = j.id"
+        " ORDER BY j.type")).fetchall()
+    assert len(jobs) == 2
+    by_type = {j[1]: j for j in jobs}
+
+    # sibling completes normally
+    ok = by_type["t.ok@v1"]
+    await worker_mod.dispatch(str(ok[0]), None)
+    ok_row = await (await db.execute(
+        "SELECT status FROM keelflow_jobs WHERE id=%s", (ok[0],))).fetchone()
+    assert ok_row[0] == "done"
+
+    # failing reaction exhausts into the DLQ — visible, not lost
+    bad = by_type["t.failreact@v1"]
+    await worker_mod.dispatch(str(bad[0]), None)
+    bad_row = await (await db.execute(
+        "SELECT status FROM keelflow_jobs WHERE id=%s", (bad[0],))).fetchone()
+    assert bad_row[0] == "failed"
+    dlq = await (await db.execute(
+        "SELECT count(*) FROM keelflow_dlq WHERE id=%s", (bad[0],))).fetchone()
+    assert dlq[0] == 1

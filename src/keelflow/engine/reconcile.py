@@ -143,7 +143,7 @@ async def reconcile_dormant(
                     try:
                         await session.close()
                     except Exception:  # noqa: BLE001 - cleanup best effort
-                        pass
+                        log.debug("session close after failure raised")
                     session = None
             await asyncio.sleep(interval if not busy else 0)
     finally:
