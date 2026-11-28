@@ -459,3 +459,44 @@ async def test_standalone_orphan_stalls_past_deadline(env, db):
     assert row[0] == "stalled"
     assert CALLS == []
 
+
+# ── cancellation propagation mid-workflow ──────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_key_deletion_mid_workflow_stalls_next_step(env, db):
+    """The application record disappears mid-run (cancelled/deleted):
+    the next step's validation fails and the workflow stalls instead of
+    executing against a dead record — key validation as cancellation
+    propagation."""
+    keys = env["keys"]
+    ref = await _start_shell(env)
+    keys.present.add("K1")
+    await _activate(env, ref.id)
+    job_id, step_run_id = await _first_step_job(db, ref.id)
+    await worker_mod.dispatch(str(job_id), str(step_run_id))
+    assert CALLS == ["ok"]
+    # step a done → advance enqueued step b; now the application record
+    # is deleted before step b runs
+    keys.present.clear()
+    row_b = await (await db.execute(
+        "SELECT j.id, s.id FROM keelflow_jobs j"
+        " JOIN keelflow_step_runs s ON s.job_id = j.id"
+        " WHERE s.run_id=%s AND s.step_id='b'", (ref.id,))).fetchone()
+    assert row_b is not None
+    await worker_mod.dispatch(str(row_b[0]), str(row_b[1]))
+    b_row = await (await db.execute(
+        "SELECT status FROM keelflow_jobs WHERE id=%s", (row_b[0],))).fetchone()
+    # inside grace → deferred (not yet stalled); wind past the deadline
+    assert b_row[0] == "running"
+    await db.execute(
+        "UPDATE keelflow_workflow_runs SET activated_at=%s WHERE id=%s",
+        (datetime.now(UTC) - timedelta(seconds=3600), ref.id))
+    await worker_mod.dispatch(str(row_b[0]), str(row_b[1]))
+    b_row = await (await db.execute(
+        "SELECT status FROM keelflow_jobs WHERE id=%s", (row_b[0],))).fetchone()
+    assert b_row[0] == "stalled"
+    status, outcome = await _run_row(db, ref.id)
+    assert (status, outcome) == ("stalled", "stalled")
+    assert CALLS == ["ok"]  # step b handler never executed
+
