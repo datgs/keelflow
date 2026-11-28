@@ -14,8 +14,12 @@ Failure mode is visible backlog, never silent loss: if the relay
 stops, intents accumulate unacked and `outbox lag` (count + age) is
 the primary health signal.
 
-Contract shape (this first implementation): intents are domain events
-— `type` is the event type and fans out via the registry mapping.
+Contract shapes:
+- domain events — `type` is the event type and fans out into one job
+  per declared reaction (decision 0002);
+- explicit job intents — `type` is `job.<job-type>`, enqueued directly
+  with the payload as-is (no fan-out); use for point-to-point work that
+  has no event semantics.
 """
 from __future__ import annotations
 
@@ -153,10 +157,20 @@ class Relay:
                     # to enqueue; the ack still proceeds so the backlog
                     # drains
                     return
-                bus = OutboxEventBus(self.storage, self.registry,
-                                     self.jobs)
                 ctx = JobContext(actor=Actor.system("relay"),
                                  correlation_id=intent_id)
+                if type.startswith("job."):
+                    # explicit job intent: one job, no event fact —
+                    # dedup key derived from the intent id so the crash
+                    # window cannot duplicate a non-terminal job either
+                    await (self.jobs.builder(type[4:])
+                           .context(ctx)
+                           .payload(payload)
+                           .deduplication_key(f"intent:{intent_id}")
+                           .enqueue(cur))
+                    return
+                bus = OutboxEventBus(self.storage, self.registry,
+                                     self.jobs)
                 await bus.publish(DomainEvent(type, payload), cur, ctx)
         finally:
             await session.close()

@@ -70,6 +70,8 @@ async def engine():
         reg.register_job_type(JobTypeSpec(
             type="react.notify@v1", input_schema=In, handler=Notify))
         reg.register_event_fanout("order.paid@v1", ["react.notify@v1"])
+        reg.register_job_type(JobTypeSpec(
+            type="invoice.issue@v1", input_schema=In, handler=Notify))
         storage = PostgresStorage(DSN)
         async with Chancy(DSN, prefix=CHANCY_PREFIX) as kernel:
             await kernel.migrate()
@@ -252,4 +254,33 @@ async def test_engine_failure_leaves_intent_unacked(app_conn, engine):
     assert ack[0] is False  # never acked — visible backlog, no loss
     lag = await relay.outbox_lag()
     assert lag["unacked"] == 1  # and the lag metric sees it
+
+
+@pytest.mark.asyncio
+async def test_explicit_job_intent_enqueues_one_job(app_conn, engine):
+    """Explicit intents (`job.<type>`) carry work directly — no event
+    fact, one job whose dedup key derives from the intent id."""
+    iid = await _write_intent(app_conn, "job.invoice.issue@v1",
+                              {"order_id": "SO-11"})
+    relay = Relay(APP_DSN, engine["storage"], engine["reg"],
+                  engine["jobs"])
+    await relay.relay_once()
+    rows = await (await engine["conn"].execute(
+        "SELECT type, unique_key FROM keelflow_jobs")).fetchall()
+    assert len(rows) == 1
+    assert rows[0][0] == "invoice.issue@v1"
+    assert rows[0][1] == f"intent:{iid}"
+    facts = await (await engine["conn"].execute(
+        "SELECT event_type FROM keelflow_outbox")).fetchall()
+    # explicit work has no DOMAIN fact; the engine's own job.enqueued
+    # lifecycle fact is emitted as always (facts do not fan out)
+    assert [f[0] for f in facts] == ["job.enqueued"]
+    # redelivery after lost ack still creates nothing
+    await app_conn.execute(
+        "UPDATE keelflow_app_outbox SET acked_at=NULL WHERE intent_id=%s",
+        (iid,))
+    await relay.relay_once()
+    rows = await (await engine["conn"].execute(
+        "SELECT count(*) FROM keelflow_jobs")).fetchone()
+    assert rows[0] == 1
 
