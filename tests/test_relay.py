@@ -284,3 +284,26 @@ async def test_explicit_job_intent_enqueues_one_job(app_conn, engine):
         "SELECT count(*) FROM keelflow_jobs")).fetchone()
     assert rows[0] == 1
 
+
+@pytest.mark.asyncio
+async def test_concurrent_relays_do_not_double_relay(app_conn, engine):
+    """Two relay instances racing over the same batch: SKIP LOCKED
+    partitioning plus the durable dedup table mean exactly-once effect
+    even when both see overlapping rows."""
+    import asyncio
+
+    for i in range(6):
+        await _write_intent(app_conn, "order.paid@v1",
+                            {"order_id": f"SO-C{i}"})
+    r1 = Relay(APP_DSN, engine["storage"], engine["reg"], engine["jobs"])
+    r2 = Relay(APP_DSN, engine["storage"], engine["reg"], engine["jobs"])
+    await asyncio.gather(r1.relay_once(), r2.relay_once())
+    # drain whatever the loser skipped
+    await r1.relay_once()
+    await r2.relay_once()
+    rows = await (await engine["conn"].execute(
+        "SELECT count(*) FROM keelflow_jobs")).fetchone()
+    assert rows[0] == 6  # exactly one reaction per intent
+    lag = await r1.outbox_lag()
+    assert lag["unacked"] == 0
+
