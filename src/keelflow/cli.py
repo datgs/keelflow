@@ -109,6 +109,27 @@ def cmd_scheduler(args) -> None:
     asyncio.run(_run())
 
 
+def cmd_relay(args) -> None:
+    """Framework relay (decision 0003): carries intents from the
+    application outbox into the engine database."""
+    from .engine.enqueue import JobService
+    from .postgres.relay import run_relay
+
+    registry = _load_registry(args.registry)
+    dsn = _dsn(args)
+    kernel = _kernel(args, dsn)
+    from .postgres.storage import PostgresStorage
+    storage = PostgresStorage(dsn)
+
+    async def _run():
+        await kernel.migrate()
+        jobs = JobService(registry, kernel, storage)
+        await run_relay(args.app_dsn, storage, registry, jobs,
+                        interval=args.interval)
+
+    asyncio.run(_run())
+
+
 def cmd_admin(args) -> None:
     from .admin.app import make_app
     make_app(_dsn(args), host=args.host, port=args.port)
@@ -216,6 +237,14 @@ def main(argv: list[str] | None = None) -> None:
     s = sub.add_parser("scheduler", help="run the cron scheduler")
     _common(s, registry=True)
     s.set_defaults(fn=cmd_scheduler)
+
+    r = sub.add_parser("relay", help="run the cross-database relay "
+                                     "(decision 0003)")
+    _common(r, registry=True)
+    r.add_argument("--app-dsn", required=True,
+                   help="application database containing the outbox table")
+    r.add_argument("--interval", type=float, default=1.0)
+    r.set_defaults(fn=cmd_relay)
 
     a = sub.add_parser("admin", help="SuperAdmin HTTP UI (no auth — "
                                      "loopback or protected proxy only)")

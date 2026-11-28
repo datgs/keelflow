@@ -35,7 +35,7 @@ def test_help_lists_subcommands(capsys):
         main(["--help"])
     assert e.value.code == 0
     out = capsys.readouterr().out
-    for sub in ("worker", "scheduler", "admin", "mcp",
+    for sub in ("worker", "scheduler", "relay", "admin", "mcp",
                 "init-db", "upgrade-db"):
         assert sub in out
 
