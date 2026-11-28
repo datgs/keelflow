@@ -152,6 +152,13 @@ cron, or heartbeat-driven) that collects intents into `keelflow_jobs`. Fan-out
 database — all fan-out job rows for one intent commit all-or-nothing with each
 other. Atomicity is displaced across the database boundary, not lost.
 
+**Verified boundary fact (2026-11-29):** fan-out jobs cannot be written in the
+application's own transaction *and* dispatched directly — the dispatch push
+targets kernel tables that live in the Keelflow database, so the attempt
+fails loudly (`relation "<kernel>_jobs" does not exist`) and cannot silently
+misconfigure. Cross-database integrations therefore use this use case (relay)
+or use case 5 (protection key), never a direct cross-database publish.
+
 ```mermaid
 flowchart TD
     A[Transaction in application DB]
