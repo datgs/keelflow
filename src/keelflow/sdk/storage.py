@@ -559,6 +559,10 @@ class Storage(Protocol):
 
     # ── monitoring / ops ─────────────────────────────────────────
 
+    async def ops_protection_overview(self, uow: UnitOfWork) -> dict[str, Any]:
+        """Protection-key health: dormant counts/age, stalled counts."""
+        ...
+
     async def ops_runs_list(
         self, uow: UnitOfWork, *, limit: int = 50
     ) -> list[dict[str, Any]]: ...

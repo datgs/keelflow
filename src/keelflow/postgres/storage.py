@@ -1345,6 +1345,33 @@ class PostgresStorage(Storage):
         )
         return await cur.fetchall()
 
+    async def ops_protection_overview(self, uow: UnitOfWork) -> dict[str, Any]:
+        """Protection-key health signals (decision 0004): dormant runs
+        are normal when young and a warning when old; stalled rows are
+        terminal and need no action but must stay countable
+        (no-silent-loss)."""
+        cur = self._cur(uow)
+        await cur.execute(
+            "SELECT count(*) AS dormant_runs,"
+            " max(EXTRACT(EPOCH FROM (now() - dormant_since)))"
+            "   AS oldest_dormant_seconds"
+            " FROM keelflow_workflow_runs WHERE status='dormant'")
+        dormant = await cur.fetchone()
+        await cur.execute(
+            "SELECT count(*) AS stalled_runs FROM keelflow_workflow_runs"
+            " WHERE terminal_outcome='stalled'")
+        stalled_runs = await cur.fetchone()
+        await cur.execute(
+            "SELECT count(*) AS stalled_jobs FROM keelflow_jobs"
+            " WHERE status='stalled'")
+        stalled_jobs = await cur.fetchone()
+        return {
+            "dormant_runs": dormant["dormant_runs"],
+            "oldest_dormant_seconds": dormant["oldest_dormant_seconds"],
+            "stalled_runs": stalled_runs["stalled_runs"],
+            "stalled_jobs": stalled_jobs["stalled_jobs"],
+        }
+
     async def ops_rows_failed(
         self, uow: UnitOfWork, job_id: str
     ) -> list[dict[str, Any]]:

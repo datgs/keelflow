@@ -53,6 +53,12 @@ class MonitoringService:
     async def list_runs(self, uow, *, limit: int = 50) -> list[dict[str, Any]]:
         return await self._store().ops_runs_list(uow, limit=limit)
 
+    async def protection_overview(self, uow) -> dict[str, Any]:
+        """Protection-key health (decision 0004): dormant-run counts and
+        age, stalled job/run counts. Dormant age growing without
+        activation is the primary cross-database integration alarm."""
+        return await self._store().ops_protection_overview(uow)
+
     async def rows_list_failed(self, uow, job_id: str) -> list[dict[str, Any]]:
         return await self._store().ops_rows_failed(uow, job_id)
 
