@@ -89,4 +89,5 @@ job intents deferred as a contract extension). Verified outcomes:
 Limitations: relay polling is PostgreSQL-idiomatic (`FOR UPDATE SKIP
 LOCKED`); non-PostgreSQL application stores need their own poller or
 CDC — the contract and dedup are portable, the claim dialect is not.
-Explicit `job.<type>` intents are a planned contract extension.
+Explicit `job.<type>` intents implemented in a follow-up the same
+night (8/8 relay tests pass).

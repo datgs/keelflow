@@ -199,8 +199,9 @@ flowchart TD
 **Limitations and operational responsibilities**
 
 - The relay must be run and monitored; forwarding adds latency.
-- The relay covers domain-event intents (fan-out). Explicit single-job
-  intents (`job.<type>` shape) are a planned contract extension.
+- Intent shapes: domain events fan out into reactions; `job.<type>`
+  intents enqueue one job directly with the payload as-is. Both carry
+  durable idempotency through the intent id.
 - Keep the outbox table narrow and prune rows after acknowledgement — a
   growing outbox makes polling scans increasingly expensive.
 - CDC/WAL or push-hybrid transports are valid later optimizations for latency
@@ -244,7 +245,7 @@ idempotent activate, dispatch-time validation with grace window,
 monitoring overview). See `tests/test_protection_key.py` and
 `examples/protection_key_crossdb.py`. What remains deferred: a manual
 revive API for stalled runs (revival is manual by design; today that
-means operator SQL), and explicit `job.<type>` relay intents.
+means operator SQL), explicit relay intents are implemented for both shapes.
 
 Key semantics:
 
