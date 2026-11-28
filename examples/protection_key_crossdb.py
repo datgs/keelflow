@@ -55,17 +55,19 @@ DEMO_KERNEL_PREFIX = "keelflow_demo_kernel_"
 APP_DB = "keelflow_test_appdb"
 
 
-def _dsn(db: str) -> str:
+def _base_dsn() -> str:
     base = os.environ.get("KEELFLOW_DEMO_DSN")
     if not base:
-        print(
+        raise SystemExit(
             "KEELFLOW_DEMO_DSN is required — point it at a disposable "
-            "test database, e.g.\n"
-            "  postgresql://postgres:postgres@localhost:5544/keelflow_test"
-        )
-        raise SystemExit(2)
+            "test database, e.g. "
+            "postgresql://postgres:postgres@localhost:5544/keelflow_test")
+    return base
+
+
+def _dsn(db: str) -> str:
     # swap the database name for the application side
-    return base.rsplit("/", 1)[0] + "/" + db
+    return _base_dsn().rsplit("/", 1)[0] + "/" + db
 
 
 KEEL_DSN = None  # resolved in main() after the env check
@@ -96,7 +98,7 @@ async def _app_hook(conn_holder):
 
 
 async def main() -> None:
-    keel_dsn = _dsn(os.environ["KEELFLOW_DEMO_DSN"].rsplit("/", 1)[1])
+    keel_dsn = _dsn(_base_dsn().rsplit("/", 1)[1])
     app_dsn = _dsn(APP_DB)
 
     admin = await psycopg.AsyncConnection.connect(
