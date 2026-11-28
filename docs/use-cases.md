@@ -141,9 +141,10 @@ business transaction because Keelflow uses a separate database.
 The application writes an **application outbox** in the same transaction as its
 business data. A relay reads committed outbox entries and enqueues jobs in
 Keelflow. **Accepted decision 0003 makes this a framework capability**: Keelflow
-will define the outbox contract (schema, acknowledgement, dedup derivation) and
-provide the relay implementation. Implementation is pending; today no built-in
-relay exists.
+defined the outbox contract (schema, acknowledgement, dedup derivation) and
+provides the relay implementation (`keelflow.engine.relay`), verified
+end-to-end in `examples/relay_crossdb.py` including the crash window
+between engine commit and acknowledgement.
 
 At scale this topology is the standard answer: step 1 stays light and local to
 the application's own database; step 2 is an intermediary service (polling,
