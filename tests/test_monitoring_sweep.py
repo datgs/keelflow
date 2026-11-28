@@ -179,7 +179,8 @@ async def test_sweep_none_disables_everything(db):
     svc = MonitoringService(storage=PostgresStorage(DSN))
     await _job(db, "done", 100)
     out = await svc.purge_expired_records(db, jobs_days=None, outbox_days=None,
-                          archive_days=None, dlq_days=None)
+                          archive_days=None, dlq_days=None,
+                          intent_dedup_days=None)
     assert out == {}
     assert await _count(db, "keelflow_jobs") == 1
 
