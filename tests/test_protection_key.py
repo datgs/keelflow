@@ -499,3 +499,56 @@ async def test_key_deletion_mid_workflow_stalls_next_step(env, db):
     assert (status, outcome) == ("stalled", "stalled")
     assert CALLS == ["ok"]  # step b handler never executed
 
+
+# ── manual revival ────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_stalled_step_revives_after_key_appears(env, db):
+    """Manual revival (decision 0004): resume_step accepts stalled
+    steps and re-dispatch validates again — while the key is still
+    absent the step stalls again; once the key exists the run
+    completes. Never automatic, never silent."""
+    keys = env["keys"]
+    ref = await _start_shell(env)
+    keys.present.add("K1")
+    await _activate(env, ref.id)
+    job_id, step_run_id = await _first_step_job(db, ref.id)
+    await worker_mod.dispatch(str(job_id), str(step_run_id))
+    keys.present.clear()
+    row_b = await (await db.execute(
+        "SELECT j.id, s.id FROM keelflow_jobs j"
+        " JOIN keelflow_step_runs s ON s.job_id = j.id"
+        " WHERE s.run_id=%s AND s.step_id='b'", (ref.id,))).fetchone()
+    await db.execute(
+        "UPDATE keelflow_workflow_runs SET activated_at=%s WHERE id=%s",
+        (datetime.now(UTC) - timedelta(seconds=3600), ref.id))
+    await worker_mod.dispatch(str(row_b[0]), str(row_b[1]))
+    status, outcome = await _run_row(db, ref.id)
+    assert (status, outcome) == ("stalled", "stalled")
+
+    async def _revive_and_dispatch_b():
+        async with (await _conn(autocommit=False)) as conn, \
+                conn.transaction(), conn.cursor() as cur:
+            await env["wf"].resume_step(cur, str(ref.id), "b",
+                                        JobContext(actor=Actor.user("op")))
+        row = await (await db.execute(
+            "SELECT j.id, s.id FROM keelflow_jobs j"
+            " JOIN keelflow_step_runs s ON s.job_id = j.id"
+            " WHERE s.run_id=%s AND s.step_id='b'"
+            "   AND j.status IN ('pending','claimed','running')"
+            " ORDER BY j.created_at DESC LIMIT 1", (ref.id,))).fetchone()
+        assert row is not None
+        await worker_mod.dispatch(str(row[0]), str(row[1]))
+
+    # revival while the key is STILL absent → stalls again, no magic
+    await _revive_and_dispatch_b()
+    status, outcome = await _run_row(db, ref.id)
+    assert (status, outcome) == ("stalled", "stalled")
+
+    # the application record finally exists → revival completes the run
+    keys.present.add("K1")
+    await _revive_and_dispatch_b()
+    status, outcome = await _run_row(db, ref.id)
+    assert (status, outcome) == ("done", "succeeded")
+

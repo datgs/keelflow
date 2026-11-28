@@ -139,9 +139,16 @@ class WorkflowService:
         if row is None:
             raise KeyError(f"no step_run {step_id} in run {run_id}")
         step_run_id = row["id"]
-        if row["status"] not in (JobStatus.FAILED.value, JobStatus.DONE.value):
+        resumable = (JobStatus.FAILED.value, JobStatus.DONE.value,
+                     JobStatus.STALLED.value)
+        if row["status"] not in resumable:
             raise ValueError(
                 f"step {step_id} is {row['status']}, not resumable")
+        # stalled revival is manual by design (decision 0004): the reset
+        # step re-dispatches and validation runs again — if the key still
+        # does not exist the step stalls again; if the record now exists
+        # the run proceeds. The stalled job row remains as the record of
+        # the original invalidation.
 
         await storage.step_reset(uow, str(step_run_id))
         await storage.run_reopen(uow, run_id)
