@@ -176,6 +176,16 @@ CREATE TABLE IF NOT EXISTS keelflow_outbox (
 -- reactions are jobs with their own retry/DLQ.
 
 
+-- Durable intent dedup for the framework relay (decision 0003):
+-- the row proves the intent's fact + fan-out jobs exist (same
+-- transaction), surviving beyond the jobs' non-terminal window.
+CREATE TABLE IF NOT EXISTS keelflow_intent_dedup (
+    intent_id  TEXT PRIMARY KEY,
+    type       TEXT NOT NULL,
+    relayed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+
 CREATE TABLE IF NOT EXISTS keelflow_audit (
     id           BIGSERIAL PRIMARY KEY,
     occurred_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
