@@ -15,14 +15,13 @@ import pytest_asyncio
 from chancy import Chancy
 from pydantic import BaseModel
 
+from conftest import CHANCY_PREFIX, DSN
 from keelflow.engine.enqueue import JobService
-from keelflow.engine.events import OutboxEventBus
 from keelflow.engine.registry import InMemoryRegistry
-from keelflow.engine.relay import APP_OUTBOX_DDL, Relay, write_intent
+from keelflow.postgres.relay import APP_OUTBOX_DDL, Relay, write_intent
 from keelflow.postgres.schema import apply_async
 from keelflow.postgres.storage import PostgresStorage
-from keelflow.sdk import Actor, JobContext, JobHandler, JobResult, JobTypeSpec
-from conftest import CHANCY_PREFIX, DSN
+from keelflow.sdk import JobHandler, JobResult, JobTypeSpec
 
 APP_DSN = DSN.rsplit("/", 1)[0] + "/keelflow_test_app"
 HITS: list[str] = []
@@ -166,6 +165,7 @@ async def test_same_intent_written_twice_relays_once(app_conn, engine):
     same intent id lands twice (or the writer replays). Whatever the
     cause, the engine keeps exactly one fact and one reaction."""
     iid = str(uuid.uuid4())
+    assert iid
     async with app_conn.transaction(), app_conn.cursor() as cur:
         await write_intent(cur, "order.paid@v1", {"order_id": "SO-7"},
                            intent_id=iid)
@@ -186,8 +186,8 @@ async def test_same_intent_written_twice_relays_once(app_conn, engine):
 
 @pytest.mark.asyncio
 async def test_prune_only_acked_rows(app_conn, engine):
-    iid = await _write_intent(app_conn, "order.paid@v1",
-                              {"order_id": "SO-5"})
+    await _write_intent(app_conn, "order.paid@v1",
+                        {"order_id": "SO-5"})
     relay = Relay(APP_DSN, engine["storage"], engine["reg"],
                   engine["jobs"], prune_after_s=1.0)
     async with app_conn.transaction(), app_conn.cursor() as cur:

@@ -142,7 +142,7 @@ The application writes an **application outbox** in the same transaction as its
 business data. A relay reads committed outbox entries and enqueues jobs in
 Keelflow. **Accepted decision 0003 makes this a framework capability**: Keelflow
 defined the outbox contract (schema, acknowledgement, dedup derivation) and
-provides the relay implementation (`keelflow.engine.relay`), verified
+provides the relay implementation (`keelflow.postgres.relay`), verified
 end-to-end in `examples/relay_crossdb.py` including the crash window
 between engine commit and acknowledgement.
 

@@ -137,8 +137,8 @@ class Relay:
                          payload: dict) -> None:
         """Relay one intent inside a single engine transaction:
         dedup record + event fact + fan-out jobs — all-or-nothing."""
+        from ..engine.events import OutboxEventBus
         from ..sdk import Actor, DomainEvent, JobContext
-        from .events import OutboxEventBus
 
         session = await self.storage.connect()
         try:

@@ -33,11 +33,10 @@ from pydantic import BaseModel
 from keelflow.engine import worker as worker_mod
 from keelflow.engine.enqueue import JobService
 from keelflow.engine.registry import InMemoryRegistry
-from keelflow.engine.relay import APP_OUTBOX_DDL, Relay, write_intent
+from keelflow.postgres.relay import APP_OUTBOX_DDL, Relay, write_intent
 from keelflow.postgres.schema import apply_async
 from keelflow.postgres.storage import PostgresStorage
 from keelflow.sdk import (
-    Actor,
     JobHandler,
     JobResult,
     JobTypeSpec,

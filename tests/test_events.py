@@ -21,9 +21,7 @@ from keelflow.engine.registry import InMemoryRegistry
 from keelflow.postgres.schema import apply_async
 from keelflow.postgres.storage import PostgresStorage
 from keelflow.sdk import (
-    Actor,
     DomainEvent,
-    JobContext,
     JobHandler,
     JobResult,
     JobTypeSpec,
@@ -120,8 +118,8 @@ async def test_publish_fans_out_jobs_atomically(env, db):
 @pytest.mark.asyncio
 async def test_rollback_produces_no_event_no_jobs(env, db):
     with pytest.raises(RuntimeError):
-        async with await _conn(autocommit=False) as conn:
-            async with conn.transaction(), conn.cursor() as cur:
+        async with await _conn(autocommit=False) as conn, \
+                conn.transaction(), conn.cursor() as cur:
                 await env["bus"].publish(
                     DomainEvent(type="order.paid@v1", payload={"x": 1}), cur)
                 raise RuntimeError("abort")
@@ -172,12 +170,13 @@ async def test_republishes_cannot_duplicate_nonterminal_reactions(env, db):
         "SELECT id FROM keelflow_outbox")).fetchone()
     # simulate a relay/reconciler re-deriving jobs for the same fact:
     # insert again with the same dedup key through job_insert
-    from keelflow.sdk import JobInsert
     import uuid as _uuid
     from datetime import UTC, datetime
 
-    async with await _conn(autocommit=False) as conn:
-        async with conn.transaction(), conn.cursor() as cur:
+    from keelflow.sdk import JobInsert
+
+    async with await _conn(autocommit=False) as conn, \
+            conn.transaction(), conn.cursor() as cur:
             dup_id = str(_uuid.uuid4())
             landed = await STORAGE.job_insert(cur, JobInsert(
                 id=dup_id, type="react.notify@v1",

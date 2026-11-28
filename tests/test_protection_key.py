@@ -18,7 +18,6 @@ Requires Postgres at KEELFLOW_TEST_DSN (skipped when unavailable).
 """
 from __future__ import annotations
 
-import asyncio
 import os
 from datetime import UTC, datetime, timedelta
 
@@ -268,7 +267,7 @@ async def test_orphan_stalls_past_deadline_and_propagates(env, db):
         "SELECT step_id, status, job_id FROM keelflow_step_runs"
         " WHERE run_id=%s ORDER BY step_id", (ref.id,))).fetchall()
     # step b never got a job — nothing downstream of an invalid run
-    b = [s for s in steps if s[0] == "b"][0]
+    b = next(s for s in steps if s[0] == "b")
     assert b[2] is None
 
 

@@ -168,7 +168,7 @@ async def main() -> None:
         print(f"  shell activated by application: {activated}")
 
         print("\n=== Scenario 2: crash before activate — sweep heals ===")
-        ref2 = await start_shell("PK-2", "globex")
+        await start_shell("PK-2", "globex")
         async with app_conn.transaction():
             await app_conn.execute(
                 "INSERT INTO app_records (protection_key, data)"
