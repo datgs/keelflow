@@ -4,7 +4,7 @@ Date: 2026-11-29
 
 ## Status
 
-Active — design plan, awaiting execution approval
+Completed
 
 ## Outcome
 
@@ -175,4 +175,20 @@ siblings (rewrite of the old isolation test into the new semantics).
 
 ## Result
 
-Pending execution approval.
+Completed 2026-11-29. Verified outcomes:
+
+- `test_events` rewritten and green (6 tests): atomic fan-out,
+  rollback leaves nothing, unmapped events are fact-only, wildcard
+  merging, registration-time validation, dedup collapse on republish.
+- DLQ isolation proven: a permanently failing reaction lands in the
+  DLQ while siblings complete (`test_engine_hardening` rewrite).
+- `examples/event_fanout.py` verified end-to-end: projection and
+  email complete; the CRM failure is visible in the DLQ.
+- alembic 0012 retires delivery tracking; rows are born published.
+- Full repository suite green: 287 passed, 1 skipped, 0 failed.
+
+Limitations: engine-emitted events (`job.enqueued`, `job.scheduled`,
+`wait.opened`) insert facts directly and do not fan out — by design,
+documented in the plan; applications publish domain events for
+reactions. Durable idempotency retention beyond the non-terminal
+window remains deferred with decision 0003.

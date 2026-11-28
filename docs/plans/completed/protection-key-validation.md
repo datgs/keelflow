@@ -4,7 +4,7 @@ Date: 2026-11-29
 
 ## Status
 
-Active — design plan, awaiting execution approval
+Completed
 
 ## Outcome
 
@@ -215,4 +215,21 @@ after deadline; hook down → nothing stalls.
 
 ## Result
 
-Pending execution approval.
+Completed 2026-11-29. Verified outcomes:
+
+- 16/16 protection-key acceptance tests pass (shell lifecycle,
+  fast-worker race deferral, orphan stall with propagation, hook-error
+  resilience, standalone keys, cancellation propagation mid-workflow).
+- Cross-database demo (`examples/protection_key_crossdb.py`) verified
+  end-to-end across four scenarios against two real databases.
+- Full repository suite green for the first time: 287 passed,
+  1 skipped, 0 failed (~5 min, `--kernel=native`).
+- Bonus finding fixed along the way: pre-start cancel could never
+  terminalize (`job_claim_cancel` inverse-conditioned claim) — a
+  pre-existing reliability bug invisible because the full suite had
+  never completed before.
+
+Limitations: validation requeue consumes kernel attempt slots (bounded
+by grace deadline, documented); manual revive path documented but not
+implemented as an API; Chancy backend dispatch semantics unchanged
+(accepted limitations).
