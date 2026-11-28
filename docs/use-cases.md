@@ -17,8 +17,8 @@ possible architectures; it does not establish new product contracts.
 `keelflow_outbox` stores event facts; `keelflow_jobs` stores work. Since
 decision 0002 shipped, there is no event dispatcher: publishing an event
 creates its reaction jobs at publish time inside the same transaction.
-Decisions 0003 (relay) remains deferred; sections below mark which parts
-describe current behavior and which describe accepted-but-deferred design.
+Decisions 0002, 0003, and 0004 are implemented; sections below mark
+current behavior and the few deliberately deferred extensions.
 
 ## Use case 1: Enqueue a job in the business transaction
 
@@ -242,9 +242,9 @@ flowchart TD
 idempotent activate, dispatch-time validation with grace window,
 `stalled` terminal state with propagation, reconciliation sweep,
 monitoring overview). See `tests/test_protection_key.py` and
-`examples/protection_key_crossdb.py`. What remains deferred: the
-framework-owned relay contract integration (decision 0003) and
-durable idempotency retention.
+`examples/protection_key_crossdb.py`. What remains deferred: a manual
+revive API for stalled runs (revival is manual by design; today that
+means operator SQL), and explicit `job.<type>` relay intents.
 
 Key semantics:
 
@@ -381,14 +381,14 @@ flowchart TD
 | Run background work in the same transaction as application data | Use case 1 | Supported directly |
 | Call an external provider from a handler | Use case 2: external effect and idempotency | The application owns keys/reconciliation; no atomic transaction spans the provider |
 | Split one business event into independent reactions | Use case 3: independent reactions | Implemented (decision 0002): publish-time fan-out, one job per reaction |
-| Job Manager uses a separate database | Use case 4: application outbox + relay | Direction accepted (decision 0003): framework-owned relay + outbox contract + durable idempotency; not yet implemented |
+| Job Manager uses a separate database | Use case 4: application outbox + relay | Implemented (decision 0003): framework relay, durable idempotency, outbox lag observability |
 | Cross-database integration without an outbox | Use case 5: job-first + protection key | Implemented (decision 0004): shell runs, validation hook, stalled state, sweep |
 | React to an event after it commits, without silent loss | Use case 6: `keelflow_outbox` + fan-out jobs | Implemented (decision 0002): reactions are jobs with retry/DLQ |
 | Publish events to another system through a broker | Use case 7: application outbox + relay/CDC | Application-owned integration; not the purpose of the current EventBus |
 
 If you only need internal jobs and Keelflow shares the application's database,
-start with Use case 1 — it is the only integration path implemented today.
-Add an application-side relay/outbox or a protection-key integration only when
-a separate database or broker boundary actually requires one. The
-protection-key path is implemented today; the relay contract (decision
-0003) and event fan-out (decision 0002) remain deliberately deferred.
+start with Use case 1. When a separate database boundary appears, choose use
+case 4 (application outbox + relay, atomic intents) or use case 5 (job-first
++ protection key, when the application cannot even write an outbox row) —
+both are implemented. Use case 7 remains application-owned integration
+outside the framework.
