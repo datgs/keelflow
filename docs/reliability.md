@@ -23,6 +23,8 @@ must own. Proofs referenced are executable tests — see
 | **Orphan jobs never execute** — protection-key validation stalls jobs whose key never materializes in the application; negatives inside the grace window defer, hook errors never settle | cross-database job-first integrations (decision 0004) | `test_protection_key` (13 tests) |
 | **Dormant runs self-heal** — the reconciliation sweep activates validated shell runs the application failed to activate | cross-database integrations | `test_protection_key::test_sweep_activates_validated_dormant_run` |
 | **No silent event loss** — publish-time fan-out creates one job per declared subscriber in the publishing transaction; reactions retry independently and exhaust into the DLQ | declared event mappings (decision 0002) | `test_events`, `test_engine_hardening::test_failing_reaction_cannot_kill_sibling` |
+| **Exactly-once relay effect** — redelivery after a lost ack creates nothing; durable idempotency survives the jobs' terminal transition | cross-database relay path (decision 0003) | `test_relay::test_redelivery_after_crash_window_is_absorbed` |
+| **Relay failure is visible backlog** — unacked intents accumulate and outbox lag exposes count/age; unacked rows are never pruned | cross-database relay path | `test_relay::test_outbox_lag_reports_backlog`, `test_prune_only_acked_rows` |
 
 ## What is NOT guaranteed
 

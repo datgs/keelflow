@@ -191,20 +191,16 @@ flowchart TD
   the intent atomically with business data (including non-PostgreSQL stores
   such as MongoDB, using their own transaction support); change streams/CDC
   can later replace polling for the relay.
-- Keelflow's `deduplication_key()` helps when a relay retries the same intent:
-  a duplicate enqueue for the same `(type, unique_key)` returns the existing
-  job while it is non-terminal (`src/keelflow/engine/enqueue.py:80-85`).
-  Decision 0003 extends this to durable idempotency on `(intent_id, job_type)`
-  with a retention policy, closing the terminal-job crash window.
+- Durable idempotency is implemented: `keelflow_intent_dedup` records each
+  relayed intent in the same engine transaction as its fact and fan-out
+  jobs, so a redelivery after the ack is lost creates nothing — even after
+  the jobs turned terminal (fault-injected in `tests/test_relay.py`).
 
 **Limitations and operational responsibilities**
 
 - The relay must be run and monitored; forwarding adds latency.
-- In the current implementation, deduplication applies only while a job with
-  the same `(type, unique_key)` is non-terminal. If the job becomes terminal
-  before the relay records the intent as sent, retrying the enqueue may create
-  another job. Durable idempotency (decision 0003) is the accepted fix but is
-  not yet implemented.
+- The relay covers domain-event intents (fan-out). Explicit single-job
+  intents (`job.<type>` shape) are a planned contract extension.
 - Keep the outbox table narrow and prune rows after acknowledgement — a
   growing outbox makes polling scans increasingly expensive.
 - CDC/WAL or push-hybrid transports are valid later optimizations for latency
