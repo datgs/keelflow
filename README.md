@@ -131,7 +131,8 @@ permissions, and transactions.
 | Bulk chunk/row processing | ✅ | `atomic='chunk'\|'row'`, kill-resume pending rows, error queue |
 | Bulk set-based batch callback | ✅ | `process_batch` per chunk — one TX, one outcome per engine row id; ~4–5× the per-row path on write-heavy imports |
 | Bulk job as DAG step | ✅ | fan-in advances the run atomically |
-| Transactional outbox events | ✅ | per-subscriber dedup, at-least-once |
+| Transactional outbox events | ✅ | publish-time fan-out: reactions are jobs with retry/DLQ |
+| Cross-database relay | ✅ | durable idempotency, visible backlog, crash-window proof |
 | `concurrency_key` serialized execution | ✅ | pg advisory locks |
 | Cron scheduling | ✅ | window + overlap policies |
 | Cooperative cancellation | ✅ | `JobService.cancel` (`job.cancel` perm); pre-start default + opt-in `ctx.execution.checkpoint()`; bulk chunks checkpoint per row, cascade to children |

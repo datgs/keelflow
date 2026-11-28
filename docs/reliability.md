@@ -12,7 +12,7 @@ must own. Proofs referenced are executable tests — see
 | **Atomic intent** — a job, event, or workflow step intent either commits with your data or does not exist | UoW participants on one Postgres transaction (`Session.begin()`) | `test_uow_contract.py` |
 | **Exactly-once state change** — writes inside `ctx.uow` commit once and roll back on failure | The dispatch unit of work only | `test_e2e`, `test_recovery::test_db_disconnect_…` |
 | **At-least-once execution** — a job may run more than once after crashes or kernel redelivery | All machine jobs | kernel recovery + `test_e2e` kill-resume |
-| **At-least-once event delivery** — outbox events may redeliver to a subscriber | `job.enqueued` and domain outbox events | per-subscriber dedup (`test_events`) |
+| **At-least-once reaction execution** — reaction jobs may re-execute after worker crash mid-handler | all fan-out reactions | handlers must be idempotent (`test_events`) |
 | **Idempotent enqueue** — same `(type, deduplication_key)` lands at most one live job | non-terminal jobs | partial unique index |
 | **No lost intent** — enqueue inside a committed TX is durably claimable | transactional outbox model | `test_recovery` |
 | **Cancel is cooperative** — `cancel()` terminalizes pending jobs and flags running ones; only `cooperative_cancel` types stop mid-run | job lifecycle | `test_engine_hardening` |
@@ -86,7 +86,7 @@ verified migration guarantee.
 | Native `stop()` during a long handler | claiming stops; leases renew while draining. If the handler remains after timeout plus cancellation grace, `stop()` returns `False` and retains worker ownership and resources; retry stop later | keep the worker alive while it owns handlers |
 | Chancy worker loses a connection or abandons a pre-dispatch claim | behavior depends on Chancy recovery; no bounded engine claim accounting or stale-claim fence is promised | supervise/restart and inspect job state |
 | Scheduler restart | ticks replay; `cron:<type>:<slot>` unique keys dedup | none |
-| Outbox dispatcher restart | events re-claimed; subscriber dedup skips delivered ones | none |
+| Relay restart/crash | intents redeliver; `keelflow_intent_dedup` absorbs duplicates | none |
 | Job exhausts attempts | `failed` + DLQ row | `dlq_replay` after fixing |
 | `pg_terminate_backend` on worker conn | same as disconnect | none |
 
