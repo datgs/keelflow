@@ -182,3 +182,31 @@ async def test_sweep_none_disables_everything(db):
                           archive_days=None, dlq_days=None)
     assert out == {}
     assert await _count(db, "keelflow_jobs") == 1
+
+
+@pytest.mark.asyncio
+async def test_sweep_prunes_aged_intent_dedup_only(db):
+    """Durable relay dedup rows prune past their horizon; young rows
+    (the crash-window guard) survive; `None` disables."""
+    svc = MonitoringService(storage=PostgresStorage(DSN))
+    old_id = f"old-{uuid.uuid4()}"
+    young_id = f"young-{uuid.uuid4()}"
+    await db.execute(
+        "INSERT INTO keelflow_intent_dedup (intent_id, type, relayed_at)"
+        " VALUES (%s, 'order.paid@v1',"
+        "         now() - make_interval(days => 40)),"
+        "        (%s, 'order.paid@v1', now())",
+        (old_id, young_id))
+    out = await svc.purge_expired_records(
+        db, jobs_days=None, outbox_days=None, archive_days=None,
+        dlq_days=None)
+    assert out["intent_dedup"] == 1
+    rows = await (await db.execute(
+        "SELECT intent_id FROM keelflow_intent_dedup"
+        " WHERE intent_id IN (%s, %s)", (old_id, young_id))).fetchall()
+    assert [r[0] for r in rows] == [young_id]
+    out = await svc.purge_expired_records(
+        db, jobs_days=None, outbox_days=None, archive_days=None,
+        dlq_days=None, intent_dedup_days=None)
+    assert "intent_dedup" not in out
+

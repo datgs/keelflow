@@ -596,6 +596,7 @@ class Storage(Protocol):
         archive_days: float | None,
         dlq_days: float | None,
         batch: int,
+        intent_dedup_days: float | None = None,
     ) -> dict[str, int]: ...
 
     # ── dlq ──────────────────────────────────────────────────────

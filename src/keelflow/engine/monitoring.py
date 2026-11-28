@@ -103,6 +103,7 @@ class MonitoringService:
         archive_days: float | None = 90,
         dlq_days: float | None = 90,
         batch: int = 500,
+        intent_dedup_days: float | None = 30,
     ) -> dict[str, int]:
         """Time-based retention for engine state — **caller-invoked**.
 
@@ -117,10 +118,16 @@ class MonitoringService:
         events, audit, entity state. `None` disables a category. Returns
         per-table deleted counts; callers typically run it periodically
         until counts reach 0.
+
+        `intent_dedup_days` prunes durable relay dedup rows — the horizon
+        must comfortably exceed any plausible redelivery delay (the
+        application outbox prune horizon plus relay downtime), since the
+        rows are the guard for the relay crash window.
         """
         return await self._store().ops_sweep(
             uow, jobs_days=jobs_days, outbox_days=outbox_days,
-            archive_days=archive_days, dlq_days=dlq_days, batch=batch)
+            archive_days=archive_days, dlq_days=dlq_days, batch=batch,
+            intent_dedup_days=intent_dedup_days)
 
     async def dlq_list(self, uow, *, limit: int = 50) -> list[dict[str, Any]]:
         """Terminal-failure copies, newest first."""

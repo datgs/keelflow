@@ -1464,6 +1464,7 @@ class PostgresStorage(Storage):
         archive_days: float | None,
         dlq_days: float | None,
         batch: int,
+        intent_dedup_days: float | None = None,
     ) -> dict[str, int]:
         conn = self._conn(uow)
         out: dict[str, int] = {}
@@ -1503,6 +1504,18 @@ class PostgresStorage(Storage):
                 (outbox_days, batch),
             )
             out["outbox"] = cur.rowcount
+        if intent_dedup_days is not None:
+            # retention horizon must comfortably exceed any plausible
+            # redelivery delay (app prune horizon + relay downtime);
+            # rows are the durable guard for the relay crash window
+            await cur.execute(
+                "DELETE FROM keelflow_intent_dedup WHERE intent_id IN ("
+                " SELECT intent_id FROM keelflow_intent_dedup"
+                " WHERE relayed_at < now() - make_interval(days => %s)"
+                " ORDER BY relayed_at LIMIT %s)",
+                (intent_dedup_days, batch),
+            )
+            out["intent_dedup"] = cur.rowcount
         if archive_days is not None:
             await cur.execute(
                 "DELETE FROM keelflow_row_archive WHERE id IN ("
