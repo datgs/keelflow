@@ -9,8 +9,7 @@ created: 2026-11-29
 
 ## Status
 
-Active — implementation in progress (user authorization: implement accepted
-design directions overnight without waiting).
+Completed
 
 ## Context and verified evidence
 
@@ -26,7 +25,7 @@ design directions overnight without waiting).
 
 ## Tasks
 
-- [ ] R1 Contract DDL + write helper
+- [x] R1 Contract DDL + write helper
   - `keelflow_app_outbox(intent_id text pk, type text, payload jsonb,
     created_at, acked_at)` DDL shipped as a documented SQL template
     (applications apply it in their own database).
@@ -36,12 +35,12 @@ design directions overnight without waiting).
     decision 0002) and explicit job intents (`job.<job-type>`, payload
     carried directly). This first implementation covers domain events;
     explicit intents may follow.
-- [ ] R2 Durable idempotency table (engine database)
+- [x] R2 Durable idempotency table (engine database)
   - `keelflow_intent_dedup(intent_id text pk, type text, relayed_at)` —
     alembic migration + schema.sql.
   - Insert is the same engine transaction as the fact + fan-out jobs;
     ON CONFLICT hit = already relayed → skip enqueue, still ack.
-- [ ] R3 Relay component
+- [x] R3 Relay component
   - Two sessions: app-database polling (`FOR UPDATE SKIP LOCKED` where
     the app database is PostgreSQL; the contract does not require it)
     and engine transactions.
@@ -52,10 +51,10 @@ design directions overnight without waiting).
   - Poison handling: a payload that cannot fan out (unmapped type)
     still acks — the fact itself is the durable record; relay failure
     degrades to backlog, never loss.
-- [ ] R4 Observability
+- [x] R4 Observability
   - Outbox lag exposed (unacked count + oldest unacked age) — the
     primary health signal per decision 0003.
-- [ ] R5 Proof and docs
+- [x] R5 Proof and docs
   - Fault-injection tests on disposable databases: relay crash between
     engine commit and ack; duplicate delivery; restart continuity.
   - Two-database example; use case 4 flips from target to implemented;
@@ -74,4 +73,20 @@ design directions overnight without waiting).
 
 ## Result
 
-Pending.
+Completed 2026-11-29 (compressed scope: domain-event intents; explicit
+job intents deferred as a contract extension). Verified outcomes:
+
+- 6/6 relay acceptance tests pass including the fault-injected crash
+  window: engine commit succeeded, ack lost, jobs turned terminal —
+  redelivery created nothing (durable idempotency beyond the
+  non-terminal dedup window, decision 0003 requirement 4).
+- `examples/relay_crossdb.py` verified end-to-end across two real
+  databases with live workers: intent atomic with the order, fan-out
+  in one engine transaction, redelivery absorbed, 4/4 reactions done.
+- Outbox lag observable (`outbox_lag`: count + oldest age); prune
+  covers empty passes; unacked rows never pruned.
+
+Limitations: relay polling is PostgreSQL-idiomatic (`FOR UPDATE SKIP
+LOCKED`); non-PostgreSQL application stores need their own poller or
+CDC — the contract and dedup are portable, the claim dialect is not.
+Explicit `job.<type>` intents are a planned contract extension.
