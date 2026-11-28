@@ -226,3 +226,30 @@ async def test_outbox_lag_reports_backlog(app_conn, engine):
     await relay.relay_once()
     lag = await relay.outbox_lag()
     assert lag["unacked"] == 0
+
+
+@pytest.mark.asyncio
+async def test_engine_failure_leaves_intent_unacked(app_conn, engine):
+    """Negative proof for the ack ordering: if the engine transaction
+    fails, nothing is acked — the intent remains visible backlog."""
+    iid = await _write_intent(app_conn, "order.paid@v1",
+                              {"order_id": "SO-X"})
+    relay = Relay(APP_DSN, engine["storage"], engine["reg"],
+                  engine["jobs"])
+
+    async def boom(*a, **k):
+        raise RuntimeError("engine database down")
+
+    relay._relay_one = boom  # simulate engine-side failure
+    try:
+        await relay.relay_once()
+        raise AssertionError("relay should have failed")
+    except RuntimeError:
+        pass
+    ack = await (await app_conn.execute(
+        "SELECT acked_at IS NOT NULL FROM keelflow_app_outbox"
+        " WHERE intent_id=%s", (iid,))).fetchone()
+    assert ack[0] is False  # never acked — visible backlog, no loss
+    lag = await relay.outbox_lag()
+    assert lag["unacked"] == 1  # and the lag metric sees it
+
