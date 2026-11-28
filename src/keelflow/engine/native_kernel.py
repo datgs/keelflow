@@ -54,6 +54,22 @@ def _cur(uow):
     return native  # already a cursor
 
 
+def _reject_unsupported(spec: KernelJobSpec) -> None:
+    """Unsupported capabilities must fail loudly, never silently pass
+    (docs/reliability.md: unsupported surface). Native claims are FIFO
+    by run_at — priority ordering and chancy-style rate limits do not
+    exist here, so accepting them would misconfigure silently."""
+    if spec.priority:
+        raise ValueError(
+            "NativeKernel does not support priority ordering "
+            "(claims are FIFO by run_at); use the Chancy adapter or "
+            "drop the priority")
+    if spec.limits:
+        raise ValueError(
+            "NativeKernel does not support rate limits; use the Chancy "
+            "adapter or drop the limits")
+
+
 class NativeKernel:
     """Kernel port implemented directly on `keelflow_jobs`."""
 
@@ -71,6 +87,7 @@ class NativeKernel:
         `unique_key` dedup mirrors chancy's ON CONFLICT no-op: if another
         active row already carries the key this update matches nothing.
         """
+        _reject_unsupported(spec)
         cursor = _cur(uow)
         await self._push_one(cursor, spec)
         await self.notify_pushed(uow)
@@ -113,6 +130,7 @@ class NativeKernel:
     async def push_many_ex(self, uow, specs: list[KernelJobSpec]):
         cursor = _cur(uow)
         for spec in specs:
+            _reject_unsupported(spec)
             await self._push_one(cursor, spec)
         await self.notify_pushed(uow)
 

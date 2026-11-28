@@ -401,3 +401,29 @@ async def _record(job_id, step_run_id=None, *,
 async def _slow(job_id, step_run_id=None):
     KERNEL_DISPATCH_RECORD.append((job_id, step_run_id))
     await asyncio.sleep(60)
+
+
+# ── unsupported capability rejection ──────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_native_rejects_unsupported_capabilities(kenv):
+    """Native must fail loudly on capabilities it does not implement —
+    priority ordering and rate limits — never silently accept them
+    (docs/reliability.md unsupported surface)."""
+    if kenv["kind"] != "native":
+        pytest.skip("native-only capability guard")
+    job_id = uuid.uuid4()
+    spec = kenv["port"].job(
+        func=CONTRACT_FUNC, queue="default",
+        kwargs={"job_id": str(job_id), "step_run_id": None},
+        max_attempts=3, scheduled_at=None, priority=5)
+    with pytest.raises(ValueError, match="priority"):
+        await kenv["port"].push_ex(kenv["conn"], spec)
+    spec2 = kenv["port"].job(
+        func=CONTRACT_FUNC, queue="default",
+        kwargs={"job_id": str(job_id), "step_run_id": None},
+        max_attempts=3, scheduled_at=None, limits=(object(),))
+    with pytest.raises(ValueError, match="rate limits"):
+        await kenv["port"].push_ex(kenv["conn"], spec2)
+

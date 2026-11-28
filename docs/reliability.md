@@ -51,6 +51,9 @@ must own. Proofs referenced are executable tests — see
   separate deployments or databases where isolation is required.
 - **`ConcurrencySpec.max_workers`** is declared but not enforced;
   registration rejects it until consistent enforcement exists.
+- **Kernel `priority` and rate `limits`** are Chancy-only. Native
+  claims are FIFO by `run_at`; pushing a spec carrying either
+  capability raises immediately instead of being silently ignored.
 
 ## Backend operation
 
