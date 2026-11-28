@@ -12,9 +12,9 @@ normative; types adapt per DB (`jsonb`→`json`/`nvarchar(max)`…).
 | `keelflow_step_runs` | Per-step state within a run | `job_id` links to the executing job; `outputs` JSONB feeds `${{ }}` refs |
 | `keelflow_chunks` | Bulk scheduling unit | `parent_job_id`; `status`; lease fields for reclaim |
 | `keelflow_row_status` | Per-row outcome for bulk jobs | `(job_id, row_key)` unique-ish; `status` pending/processing/done/failed; `chunk_id` links row→chunk; `error` for error queue |
-| `keelflow_outbox` | Transactional event intents | written in caller TX; `published_at` set by dispatcher |
-| `keelflow_outbox_deliveries` | Per-subscriber delivery dedup | `(event_id, subscriber)` unique; enables at-least-once + dedup |
+| `keelflow_outbox` | Event facts (publish-time fan-out, decision 0002) | written in caller TX, born `published` in the same transaction as the reaction jobs; no dispatcher, no delivery tracking |
 | `keelflow_entity_state` | State-machine current state | PK `(entity_type, entity_id)`; `version` for optimistic checks |
+| `keelflow_intent_dedup` | Durable relay idempotency (decision 0003) | `intent_id` pk; written in the same engine transaction as the fact + fan-out jobs; survives jobs' terminal transition |
 | `keelflow_audit` | Append-only audit | actor JSONB incl. `via` chain; `changes` JSONB `{k:{before,after}}`; `correlation_id` |
 | `keelflow_dlq` | Execution failures after retry exhaustion | requeue with edited payload |
 | `keelflow_row_archive` | Cold store for completed bulk rows (`row_disposition='archive'`) | no FKs — survives job deletion |
