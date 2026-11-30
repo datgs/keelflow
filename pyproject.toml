@@ -64,6 +64,7 @@ pythonpath = [
     "examples/bulk_import/src",
     "examples/rag_demo/src",
     "examples/financial_approval/src",
+    "examples/resilience_drill/src",
 ]
 
 [tool.mypy]

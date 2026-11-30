@@ -247,7 +247,15 @@ conditional DAG, parallel checks, HITL gates),
 [examples/bulk_import](examples/bulk_import/) (chunked bulk processing,
 error queue, human map/approve),
 [examples/rag_demo](examples/rag_demo/) (employee helpdesk RAG — durable
-'LLM': timeout, retry backoff, DLQ replay, confidence-gated human review).
+'LLM': timeout, retry backoff, DLQ replay, confidence-gated human review),
+[examples/resilience_drill](examples/resilience_drill/) (a fire drill for
+your job system: worker blackout, database outage, zombie rescue — with a
+consistency oracle).
+Single-file feature demos: `examples/event_fanout.py` (publish-time
+fan-out, decision 0002), `examples/relay_crossdb.py` (framework relay
+across two databases, decision 0003), `examples/protection_key_crossdb.py`
+(job-first integration with validation, decision 0004),
+`examples/progress_heartbeat.py` (progress reporting + lease renewal).
 
 ## Layout
 
