@@ -599,7 +599,7 @@ async def test_zombie_rescue_honors_cancel(env, db):
     keys.present.add("K1")
     ref = await _start_shell(env)
     await _activate(env, ref.id)
-    job_id, step_run_id = await _first_step_job(db, ref.id)
+    job_id, _ = await _first_step_job(db, ref.id)
     await db.execute(
         "UPDATE keelflow_jobs SET status='running', cancel_requested=true,"
         " updated_at = now() - interval '1 hour' WHERE id=%s", (job_id,))
@@ -624,7 +624,7 @@ async def test_zombie_rescue_ignores_young_and_human_rows(env, db):
     keys.present.add("K1")
     ref = await _start_shell(env)
     await _activate(env, ref.id)
-    job_id, step_run_id = await _first_step_job(db, ref.id)
+    job_id, _ = await _first_step_job(db, ref.id)
     # young running row — a worker plausibly owns it
     await db.execute(
         "UPDATE keelflow_jobs SET status='running' WHERE id=%s", (job_id,))
@@ -654,7 +654,7 @@ async def test_zombie_rescue_preserves_future_delays(env, db):
     keys.present.add("K1")
     ref = await _start_shell(env)
     await _activate(env, ref.id)
-    job_id, step_run_id = await _first_step_job(db, ref.id)
+    job_id, _ = await _first_step_job(db, ref.id)
     await db.execute(
         "UPDATE keelflow_jobs SET status='pending',"
         " run_at = now() + interval '1 hour',"
