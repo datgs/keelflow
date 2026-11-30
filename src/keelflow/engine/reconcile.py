@@ -139,6 +139,11 @@ RESCUE_AFTER_SECONDS = float(
 async def rescue_zombies_once(session, storage: Storage, kernel, *,
                               after_s: float | None = None,
                               limit: int = 50) -> dict[str, int]:
+    # accept either the raw client or the port adapter — supervision
+    # passes whatever the worker was configured with
+    from .kernel import as_kernel
+
+    kernel = as_kernel(kernel)
     """Return progress-stalled machine jobs to the live dispatch path.
 
     Covers two wedge shapes:

@@ -766,21 +766,49 @@ async def main_async(args) -> int:
             sched = asyncio.create_task(
                 run_scheduler(storage, reg, kernel, interval=15,
                               stop=stop))
+            # production CLI behavior: the reconcile supervision loop
+            # (dormant sweep + zombie rescue) runs inside the worker
+            # process — wire it here so the experiment reflects reality
+            from keelflow.engine.kernel import as_kernel
+            from keelflow.engine.reconcile import reconcile_dormant
+            recon = asyncio.create_task(
+                reconcile_dormant(storage, reg, as_kernel(kernel),
+                                  interval=15, stop=stop))
             deadline = time.monotonic() + args.minutes * 60
             seq = {"i": 0}
             gen_conn = await _conn(dsn)
+            _gc_cell = {"conn": gen_conn}
+
+            async def _gen_conn():
+                """Spec-generation connection with reconnect — an
+                outage kills it once; production applications
+                reconnect, so the harness must too."""
+                conn = _gc_cell["conn"]
+                try:
+                    await conn.execute("SELECT 1")
+                    return conn
+                except Exception:  # noqa: BLE001 - reconnect below
+                    pass
+                try:
+                    await conn.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                _gc_cell["conn"] = await _conn(dsn)
+                return _gc_cell["conn"]
 
             async def next_import():
                 seq["i"] += 1
                 n_rows = rnd.randint(300, 600)
-                iid = await _stage_import(gen_conn, n_rows, 0.08)
+                iid = await _stage_import(await _gen_conn(), n_rows,
+                                          0.08)
                 manifest["imports"].append(iid)
                 return {"iid": iid, "n_rows": n_rows,
                         "delete": rnd.random() < 0.9}
 
             async def next_invoice():
                 seq["i"] += 1
-                no = await _mk_invoice(gen_conn, seq["i"], rnd, args)
+                no = await _mk_invoice(await _gen_conn(), seq["i"],
+                                       rnd, args)
                 manifest["invoices"].append(no)
                 return {"no": no, "cancel": rnd.random() < 0.05}
 
@@ -788,7 +816,8 @@ async def main_async(args) -> int:
                 seq["i"] += 1
                 name = f"stress-sup-{args.run_id}-{seq['i']}-{uuid.uuid4().hex[:5]}"
                 fail = rnd.random() < 0.08
-                sid = (await (await gen_conn.execute(
+                gc = await _gen_conn()
+                sid = (await (await gc.execute(
                     "INSERT INTO demo_suppliers (name, country, tax_id,"
                     " contact_email, bank_ref, fail_sanction, status)"
                     " VALUES (%s,'DE',%s,'stress@hdwebsoft.com','OK001',%s,"
@@ -881,12 +910,16 @@ async def main_async(args) -> int:
             async def noise():
                 while time.monotonic() < deadline:
                     try:
-                        await _noise_invoice(gen_conn, rnd, stats)
-                        await _noise_supplier(gen_conn, rnd, stats)
-                        await gen_conn.commit()
+                        gc = await _gen_conn()
+                        await _noise_invoice(gc, rnd, stats)
+                        await _noise_supplier(gc, rnd, stats)
+                        await gc.commit()
                     except Exception as exc:  # noqa: BLE001
                         log(f"noise crud race: {exc!r}")
-                        await gen_conn.rollback()
+                        try:
+                            await _gc_cell["conn"].rollback()
+                        except Exception:  # noqa: BLE001
+                            pass
                     await asyncio.sleep(rnd.uniform(2, 6))
 
             async def human_sweeper(end):
@@ -979,6 +1012,7 @@ async def main_async(args) -> int:
                 fh.close()
             stop.set()
             sched.cancel()
+            recon.cancel()
             # drain grace: infra chaos may have left workers down — a
             # real recovery brings them back; give in-flight work time
             # to settle before the oracle judges
