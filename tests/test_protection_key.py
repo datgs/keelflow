@@ -574,7 +574,6 @@ async def test_zombie_rescue_returns_stuck_running_to_pending(env, db):
     await db.execute(
         "UPDATE keelflow_jobs SET status='running',"
         " updated_at = now() - interval '1 hour' WHERE id=%s", (job_id,))
-    from keelflow.engine.kernel import as_kernel
 
     session = await env["storage"].connect()
     counts = await rescue_zombies_once(session, env["storage"],

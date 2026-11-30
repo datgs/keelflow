@@ -40,14 +40,19 @@ def test_help_lists_subcommands(capsys):
         assert sub in out
 
 
-def test_registry_loader_good_factory():
-    reg = _load_registry("tests.test_cli:_factory")
+def test_registry_loader_good_factory(tmp_path, monkeypatch):
+    # reference a module on a stable import path — pytest's own module
+    # naming for tests/ is ambiguous (no __init__.py, and an example
+    # tests/ package shadows it), which made the original
+    # 'tests.test_cli' reference order-dependent.
+    helper = tmp_path / "cli_registry_helper.py"
+    helper.write_text(
+        "def factory():\n"
+        "    from keelflow.engine.registry import InMemoryRegistry\n"
+        "    return InMemoryRegistry()\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    reg = _load_registry("cli_registry_helper:factory")
     assert hasattr(reg, "register_job_type")
-
-
-def _factory():
-    from keelflow.engine.registry import InMemoryRegistry
-    return InMemoryRegistry()
 
 
 def test_registry_loader_missing_attr():
@@ -136,6 +141,10 @@ def test_cli_warns_for_explicit_chancy(monkeypatch, caplog):
 
     from keelflow.cli import cmd_scheduler
     from keelflow.engine.native_kernel import NativeKernel
+
+    def _factory():
+        from keelflow.engine.registry import InMemoryRegistry
+        return InMemoryRegistry()
 
     monkeypatch.setattr("keelflow.cli._load_registry", lambda _: _factory())
     monkeypatch.setattr("keelflow.cli._dsn", lambda _: "postgresql://unused")

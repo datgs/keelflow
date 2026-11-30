@@ -32,6 +32,10 @@ async def _migrate_kernel() -> None:
 
 @pytest.fixture(scope="module")
 def client():
+    # import-time setdefault is not enough: another test may have
+    # removed KEELFLOW_DSN (the cli tests monkeypatch the environ)
+    # after this module was imported — re-assert it at fixture time.
+    os.environ[DSN_ENV] = DSN
     try:
         conn = psycopg.connect(DSN, autocommit=True)
     except Exception as exc:  # noqa: BLE001
