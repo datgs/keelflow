@@ -66,7 +66,7 @@ class CreateInvoice(JobHandler):
     async def run(self, ctx, payload: ReactionPayload):
         order = payload.event.get("order_id")
         await ctx.uow.execute(
-            "INSERT INTO demo_invoices (order_id, state) VALUES (%s, %s)"
+            "INSERT INTO demo_order_states (order_id, state) VALUES (%s, %s)"
             " ON CONFLICT (order_id) DO NOTHING",
             (order, "issued"))
         print(f"  [invoice] issued for order {order}")
@@ -87,7 +87,7 @@ async def main() -> None:
         "TRUNCATE keelflow_jobs, keelflow_outbox, keelflow_intent_dedup,"
         " keelflow_dlq CASCADE")
     await eng.execute(
-        "CREATE TABLE IF NOT EXISTS demo_invoices"
+        "CREATE TABLE IF NOT EXISTS demo_order_states"
         " (order_id TEXT PRIMARY KEY, state TEXT NOT NULL)")
     app = await psycopg.AsyncConnection.connect(app_dsn, autocommit=True)
     await apply_async(app)
@@ -171,7 +171,7 @@ async def main() -> None:
                 await asyncio.sleep(0.2)
             print(f"  jobs done: {rows[0]}/{rows[1]}")
             inv = await (await eng.execute(
-                "SELECT order_id, state FROM demo_invoices ORDER BY order_id")
+                "SELECT order_id, state FROM demo_order_states ORDER BY order_id")
             ).fetchall()
             print(f"  invoices: {inv}")
         finally:
