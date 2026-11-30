@@ -11,6 +11,8 @@ Start with the smallest authoritative surface.
 - `reliability.md`: durability, recovery, backend limits, and upgrade policy.
 - `principles.md`: index of stated framework principles and open authority/review questions; it does not create policy.
 - `use-cases.md`: reader-facing flows for transactional jobs, cross-database relay, internal event subscribers, and external broker delivery, including current limitations.
+- `traceability.md`: numbered matrix mapping principles ↔ use cases ↔
+  demos — start here when asking "where is X demonstrated?"
 - `security.md`: data access, telemetry, and admin/MCP boundaries.
 - `../spec/`: language-agnostic schema, lifecycle, context, and conformance
   contract.
