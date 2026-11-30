@@ -132,6 +132,14 @@ async def reconcile_dormant_once(
 # conservative on purpose: a false rescue costs at-most-once duplicate
 # execution (handlers are idempotent; the token fence prevents double
 # settlement), a missed rescue costs a permanently stuck job.
+#
+# Interaction with the native reaper: both return lease-dead rows to
+# pending. They cannot fight — both writes are conditional on the
+# non-terminal status, whoever commits first wins, the loser's UPDATE
+# matches nothing. Native leases usually expire long before this
+# threshold, so the reaper handles native rows and this sweep is the
+# backstop for kernel-death shapes the reaper cannot see (chancy rows
+# never carry leases at all).
 RESCUE_AFTER_SECONDS = float(
     os.environ.get("KEELFLOW_RESCUE_AFTER_SECONDS", "600"))
 
