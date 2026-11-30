@@ -800,6 +800,57 @@ async def main_async(args) -> int:
                 finally:
                     await fc.close()
 
+            async def worker_blackout():
+                """Stop the worker fleet for minutes at a time —
+                queued work must sit patiently (visible as pending,
+                never lost) and drain once workers return."""
+                if not args.infra_chaos:
+                    return
+                while time.monotonic() < deadline:
+                    await asyncio.sleep(rnd.uniform(
+                        *map(float, args.blackout_every.split("-"))))
+                    down = rnd.uniform(120, 240)
+                    log(f"infra chaos: WORKER BLACKOUT {down:.0f}s — "
+                        "everything must resume afterwards")
+                    await w.stop(timeout=10)
+                    stats["worker_blackouts"] = \
+                        stats.get("worker_blackouts", 0) + 1
+                    await asyncio.sleep(down)
+                    await w.start()
+                    log("infra chaos: workers back")
+
+            async def db_outage():
+                """Stop the PostgreSQL container entirely — the hardest
+                fault: every connection dies. The system must survive
+                with visible backlog and resume when the database
+                returns. No human repair, no lost rows."""
+                if not args.infra_chaos:
+                    return
+                import subprocess as sp
+                while time.monotonic() < deadline:
+                    await asyncio.sleep(rnd.uniform(
+                        *map(float, args.outage_every.split("-"))))
+                    down = rnd.uniform(45, 90)
+                    log(f"infra chaos: DATABASE OUTAGE {down:.0f}s "
+                        f"(docker stop {args.pg_container})")
+                    sp.run(["docker", "stop", args.pg_container],
+                           capture_output=True)
+                    stats["db_outages"] = stats.get("db_outages", 0) + 1
+                    await asyncio.sleep(down)
+                    sp.run(["docker", "start", args.pg_container],
+                           capture_output=True)
+                    log("infra chaos: database container restarted")
+                    # give postgres a moment to accept connections
+                    for _ in range(30):
+                        try:
+                            probe = await _conn(dsn)
+                            await probe.close()
+                            log("infra chaos: database accepting "
+                                "connections again")
+                            break
+                        except Exception:  # noqa: BLE001 - expected
+                            await asyncio.sleep(2)
+
             async def noise():
                 while time.monotonic() < deadline:
                     try:
@@ -810,6 +861,60 @@ async def main_async(args) -> int:
                         log(f"noise crud race: {exc!r}")
                         await gen_conn.rollback()
                     await asyncio.sleep(rnd.uniform(2, 6))
+
+            async def human_sweeper(end):
+                """Complete blocked human tasks as they appear — a real
+                application has actors independent of any driver, and
+                this keeps working through driver crashes/outages."""
+                hc = await _conn(dsn)
+                try:
+                    while time.monotonic() < end:
+                        try:
+                            rows = await (await hc.execute(
+                                "SELECT j.id, s.step_id FROM keelflow_jobs j"
+                                " JOIN keelflow_step_runs s ON s.job_id = j.id"
+                                " WHERE j.type LIKE 'human.%%'"
+                                "   AND s.status='blocked'"
+                                " LIMIT 5")).fetchall()
+                            for t in rows:
+                                try:
+                                    decision = ("reject" if t["step_id"]
+                                                in ("approve",) and
+                                                rnd.random() < 0.2
+                                                else "approve")
+                                    if t["step_id"] == "map":
+                                        result = {"decision": "approve",
+                                                  "mapping": {
+                                                      "sku": "item_code",
+                                                      "name": "title",
+                                                      "price": "unit_price",
+                                                      "stock": "qty"}}
+                                    elif t["step_id"] == "posting_fix":
+                                        result = {"decision": "retry"}
+                                    else:
+                                        result = {"decision": decision}
+                                    async with hc.transaction():
+                                        await env["human"].complete(
+                                            hc, str(t["id"]), ACTOR,
+                                            result, roles=ALL_ROLES)
+                                    stats["sweeper_resolutions"] = \
+                                        stats.get("sweeper_resolutions",
+                                                  0) + 1
+                                except Exception as exc:  # noqa: BLE001
+                                    log(f"sweeper race: {exc!r}")
+                        except Exception as exc:  # noqa: BLE001 - outage
+                            log(f"sweeper poll race: {exc!r}")
+                            try:
+                                await hc.close()
+                            except Exception:  # noqa: BLE001
+                                pass
+                            hc = await _conn(dsn)
+                        await asyncio.sleep(rnd.uniform(1.5, 3.0))
+                finally:
+                    try:
+                        await hc.close()
+                    except Exception:  # noqa: BLE001
+                        pass
 
             fh = open(log_path, "a")
             try:
@@ -833,14 +938,41 @@ async def main_async(args) -> int:
                     asyncio.create_task(_metrics(dsn, fh, deadline, stats)),
                     asyncio.create_task(worker_restart()),
                     asyncio.create_task(db_fault()),
+                    asyncio.create_task(worker_blackout()),
+                    asyncio.create_task(db_outage()),
                     asyncio.create_task(noise()),
+                    asyncio.create_task(human_sweeper(deadline + args.drain_minutes * 60)),
                 ]
                 await asyncio.gather(*tasks)
             finally:
                 fh.close()
             stop.set()
-            await w.stop(timeout=10)
             sched.cancel()
+            # drain grace: infra chaos may have left workers down — a
+            # real recovery brings them back; give in-flight work time
+            # to settle before the oracle judges
+            if args.infra_chaos:
+                log(f"drain: restarting workers, grace "
+                    f"{args.drain_minutes}min")
+                try:
+                    await w.start()
+                except Exception as exc:  # noqa: BLE001
+                    log(f"drain worker restart race: {exc!r}")
+            settle_deadline = time.monotonic() + args.drain_minutes * 60
+            while time.monotonic() < settle_deadline:
+                try:
+                    live = await (await conn.execute(
+                        "SELECT count(*) FROM keelflow_jobs"
+                        " WHERE status IN ('pending','claimed','running')"
+                        "   AND type NOT LIKE 'human.%%'")).fetchone()
+                    if live[0] == 0:
+                        break
+                except Exception as exc:  # noqa: BLE001
+                    log(f"drain poll race: {exc!r}")
+                await asyncio.sleep(5)
+            await w.stop(timeout=10)
+            log(f"drain complete at +"
+                f"{(time.monotonic() - deadline) / 60:.1f}min")
 
         args._baseline = baseline
         # ── final report + oracle ───────────────────────────────────
@@ -996,6 +1128,16 @@ def main():
     p.add_argument("--run-id", type=str,
                    default=uuid.uuid4().hex[:6])
     p.add_argument("--allow-db", action="store_true")
+    p.add_argument("--infra-chaos", action="store_true",
+                   help="worker blackouts + docker database outages "
+                        "(requires the keelflow-pg container)")
+    p.add_argument("--pg-container", type=str, default="keelflow-pg")
+    p.add_argument("--drain-minutes", type=float, default=5.0,
+                   help="grace drain before the oracle runs")
+    p.add_argument("--blackout-every", type=str, default="600-900",
+                   help="seconds range between worker blackouts")
+    p.add_argument("--outage-every", type=str, default="900-1500",
+                   help="seconds range between database outages")
     args = p.parse_args()
     sys.exit(asyncio.run(main_async(args)))
 

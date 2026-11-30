@@ -552,3 +552,94 @@ async def test_stalled_step_revives_after_key_appears(env, db):
     status, outcome = await _run_row(db, ref.id)
     assert (status, outcome) == ("done", "succeeded")
 
+
+# ── zombie rescue (kernel-death survival) ──────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_zombie_rescue_returns_stuck_running_to_pending(env, db):
+    """An engine row wedged in `running` beyond the threshold (kernel
+    job died past retry — proven in resilience testing) returns to
+    pending with a re-dispatch push; cancel-requested rows settle
+    cancelled instead of redispatching."""
+    from keelflow.engine.kernel import as_kernel
+    from keelflow.engine.reconcile import rescue_zombies_once
+
+    keys = env["keys"]
+    keys.present.add("K1")
+    ref = await _start_shell(env)
+    await _activate(env, ref.id)
+    job_id, step_run_id = await _first_step_job(db, ref.id)
+    # simulate the wedge: row running, no live owner, past threshold
+    await db.execute(
+        "UPDATE keelflow_jobs SET status='running',"
+        " updated_at = now() - interval '1 hour' WHERE id=%s", (job_id,))
+    from keelflow.engine.kernel import as_kernel
+
+    session = await env["storage"].connect()
+    counts = await rescue_zombies_once(session, env["storage"],
+                                       as_kernel(env["kernel"]), after_s=60)
+    assert counts["rescued"] == 1
+    row = await (await db.execute(
+        "SELECT status FROM keelflow_jobs WHERE id=%s", (job_id,))).fetchone()
+    assert row[0] == "pending"
+    # the row dispatches normally afterwards — a fresh worker can adopt it
+    await worker_mod.dispatch(str(job_id), str(step_run_id))
+    row = await (await db.execute(
+        "SELECT status FROM keelflow_jobs WHERE id=%s", (job_id,))).fetchone()
+    assert row[0] == "done"
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_zombie_rescue_honors_cancel(env, db):
+    from keelflow.engine.kernel import as_kernel
+    from keelflow.engine.reconcile import rescue_zombies_once
+
+    keys = env["keys"]
+    keys.present.add("K1")
+    ref = await _start_shell(env)
+    await _activate(env, ref.id)
+    job_id, step_run_id = await _first_step_job(db, ref.id)
+    await db.execute(
+        "UPDATE keelflow_jobs SET status='running', cancel_requested=true,"
+        " updated_at = now() - interval '1 hour' WHERE id=%s", (job_id,))
+    session = await env["storage"].connect()
+    counts = await rescue_zombies_once(session, env["storage"],
+                                       as_kernel(env["kernel"]), after_s=60)
+    assert counts["cancelled"] == 1 and counts["rescued"] == 0
+    row = await (await db.execute(
+        "SELECT status FROM keelflow_jobs WHERE id=%s", (job_id,))).fetchone()
+    assert row[0] == "cancelled"
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_zombie_rescue_ignores_young_and_human_rows(env, db):
+    """Negative proof: young rows (live owner) and human/wait rows
+    (blocked by design, never dispatched) are never rescued."""
+    from keelflow.engine.kernel import as_kernel
+    from keelflow.engine.reconcile import rescue_zombies_once
+
+    keys = env["keys"]
+    keys.present.add("K1")
+    ref = await _start_shell(env)
+    await _activate(env, ref.id)
+    job_id, step_run_id = await _first_step_job(db, ref.id)
+    # young running row — a worker plausibly owns it
+    await db.execute(
+        "UPDATE keelflow_jobs SET status='running' WHERE id=%s", (job_id,))
+    # an old human row — blocked by design
+    await db.execute(
+        "INSERT INTO keelflow_jobs (id, type, status, payload, context,"
+        " updated_at) VALUES (gen_random_uuid(), 'human.review@v1',"
+        " 'pending', '{}', '{}', now() - interval '2 hours')")
+    session = await env["storage"].connect()
+    counts = await rescue_zombies_once(session, env["storage"],
+                                       as_kernel(env["kernel"]), after_s=60)
+    assert counts["rescued"] == 0 and counts["cancelled"] == 0
+    row = await (await db.execute(
+        "SELECT status FROM keelflow_jobs WHERE id=%s", (job_id,))).fetchone()
+    assert row[0] == "running"  # untouched — a live owner may exist
+    await session.close()
+

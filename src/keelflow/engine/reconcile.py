@@ -1,4 +1,16 @@
-"""Dormant-run reconciliation sweep (decision 0004).
+"""Reconciliation sweeps: dormant runs (decision 0004) and zombie
+job rescue.
+
+Zombie rescue: an engine row can wedge in `claimed`/`running` when the
+kernel job carrying its dispatch dies beyond retry (kernel attempts
+exhausted, kernel rows pruned, or — proven in resilience testing —
+kernel retries that abandon a `running` row because dispatch refuses
+to adopt it, then succeed vacuously). Without rescue the row is stuck
+forever AND invisible to retry: the exact no-silent-loss violation.
+The rescue pass returns rows with no forward progress past a generous
+threshold to `pending` and re-pushes them — the same lease-expiry
+semantics as the native reaper, generalized across kernels. Cancelled
+rows settle as cancelled instead of redispatching.
 
 Shell runs are created dormant: they hold a protection key but dispatch
 no jobs. The application activates them explicitly after its own commit
@@ -111,11 +123,108 @@ async def reconcile_dormant_once(
     return counts
 
 
+
+
+# ── zombie rescue ─────────────────────────────────────────────────────
+# Threshold must exceed the longest legitimately-silent handler window:
+# progress heartbeats and lease renewals advance `updated_at`, so a row
+# untouched for RESCUE_AFTER_SECONDS has no live owner. Default 10min —
+# conservative on purpose: a false rescue costs at-most-once duplicate
+# execution (handlers are idempotent; the token fence prevents double
+# settlement), a missed rescue costs a permanently stuck job.
+RESCUE_AFTER_SECONDS = float(
+    os.environ.get("KEELFLOW_RESCUE_AFTER_SECONDS", "600"))
+
+
+async def rescue_zombies_once(session, storage: Storage, kernel, *,
+                              after_s: float | None = None,
+                              limit: int = 50) -> dict[str, int]:
+    """Return progress-stalled claimed/running machine jobs to pending.
+
+    Human/wait rows never carry dispatch pushes and are excluded —
+    they are blocked work by design, not zombies. Cancelled rows settle
+    as cancelled instead of redispatching.
+    """
+    after = RESCUE_AFTER_SECONDS if after_s is None else after_s
+    counts = {"rescued": 0, "cancelled": 0, "examined": 0}
+    async with session.begin() as uow:
+        cur = uow.native.cursor()
+        await cur.execute(
+            """
+            SELECT id, type, cancel_requested
+              FROM keelflow_jobs
+             WHERE status IN ('claimed','running')
+               AND updated_at < now() - interval '1 second' * %s
+               AND type NOT LIKE 'human.%%'
+               AND type NOT LIKE 'wait.%%'
+             ORDER BY updated_at
+             LIMIT %s
+             FOR UPDATE SKIP LOCKED
+            """,
+            (after, limit),
+        )
+        rows = await cur.fetchall()
+    for row in rows:
+        counts["examined"] += 1
+        rid = str(row[0])
+        async with session.begin() as uow:
+            cur = uow.native.cursor()
+            if row[2]:
+                # honor the cancel instead of reviving the work
+                await cur.execute(
+                    """
+                    UPDATE keelflow_jobs
+                       SET status='cancelled', claimed_by=NULL,
+                           lease_until=NULL, execution_token=NULL,
+                           error='cancelled (rescued from zombie)',
+                           updated_at=now()
+                     WHERE id=%s AND status IN ('claimed','running')
+                    """,
+                    (rid,))
+                counts["cancelled"] += cur.rowcount or 0
+                log.warning("zombie job %s settled cancelled", rid)
+                continue
+            await cur.execute(
+                """
+                UPDATE keelflow_jobs
+                   SET status='pending', claimed_by=NULL, lease_until=NULL,
+                       execution_token=NULL, run_at=now(), updated_at=now(),
+                       error=coalesce(error, '') ||
+                             ' | rescued from zombie state'
+                 WHERE id=%s AND status IN ('claimed','running')
+                """,
+                (rid,))
+            if not cur.rowcount:
+                continue  # somebody else settled it — fine
+            step_run_id = None
+            await cur.execute(
+                "SELECT id FROM keelflow_step_runs WHERE job_id=%s LIMIT 1",
+                (rid,))
+            sr = await cur.fetchone()
+            if sr:
+                step_run_id = str(sr[0])
+            spec = kernel.job(
+                func="keelflow.engine.worker.dispatch",
+                queue="default",
+                kwargs={"job_id": str(rid), "step_run_id": step_run_id},
+                max_attempts=1,
+                scheduled_at=None,
+                meta={"job_id": str(rid)},
+            )
+            await kernel.push_ex(uow, spec)
+        log.warning(
+            "zombie job %s (%s) rescued to pending after %.0fs without "
+            "progress — re-dispatched", rid, row[1], after)
+        counts["rescued"] += 1
+    return counts
+
+
+
 async def reconcile_dormant(
     storage: Storage, registry: Registry, kernel, *,
     interval: float | None = None, stop=None,
 ) -> None:
-    """Poll dormant runs forever; stop via asyncio.Event or cancellation.
+    """Reconcile forever: dormant shell runs plus zombie job rescue.
 
     Runs inside the worker process alongside the event dispatcher —
     same supervision model, same failure containment: a crashed pass
@@ -135,8 +244,13 @@ async def reconcile_dormant(
                     session = await storage.connect()
                 counts = await reconcile_dormant_once(
                     session, storage, registry, kernel)
+                zombies = await rescue_zombies_once(
+                    session, storage, kernel)
+                if zombies["rescued"] or zombies["cancelled"]:
+                    log.warning("zombie rescue: %s", zombies)
                 busy = any(counts[k] for k in
-                           ("activated", "stalled", "deferred"))
+                           ("activated", "stalled", "deferred")) or \
+                    bool(zombies["rescued"])
             except Exception:
                 log.exception("dormant reconciliation pass failed")
                 if session is not None:
