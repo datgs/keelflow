@@ -1028,10 +1028,10 @@ async def main_async(args) -> int:
             while time.monotonic() < settle_deadline:
                 try:
                     live = await (await drain_conn.execute(
-                        "SELECT count(*) FROM keelflow_jobs"
+                        "SELECT count(*) AS n FROM keelflow_jobs"
                         " WHERE status IN ('pending','claimed','running')"
                         "   AND type NOT LIKE 'human.%%'")).fetchone()
-                    if live[0] == 0:
+                    if live["n"] == 0:
                         break
                 except Exception as exc:  # noqa: BLE001
                     log(f"drain poll race: {exc!r} — reconnecting")
