@@ -87,6 +87,8 @@ verified migration guarantee.
 | Native `stop()` during a long handler | claiming stops; leases renew while draining. If the handler remains after timeout plus cancellation grace, `stop()` returns `False` and retains worker ownership and resources; retry stop later | keep the worker alive while it owns handlers |
 | Chancy worker loses a connection or abandons a pre-dispatch claim | behavior depends on Chancy recovery; no bounded engine claim accounting or stale-claim fence is promised | supervise/restart and inspect job state |
 | Kernel job dies past retry while its engine row sits claimed/running | the rescue sweep returns the row to pending and re-dispatches after the threshold (`KEELFLOW_RESCUE_AFTER_SECONDS`, default 600s); at-least-once duplicate execution is possible in the adoption race — handlers must stay idempotent | none (automatic); the threshold is the liveness assumption |
+| Database fully down (container stopped) then back | every supervised loop drops its dead session and reconnects (scheduler, reconcile sweep, rescue); kernel queues recover in-flight jobs; drivers of a real application reconnect | none — verified in the resilience drill: 75min run, multiple full outages, work resumed with zero stuck rows |
+| Entire worker fleet down for minutes, then back | queued work waits visibly as pending backlog; zombie jobs are rescued automatically; in-flight work re-executes (at-least-once — handlers idempotent) | none |
 | Scheduler restart | ticks replay; `cron:<type>:<slot>` unique keys dedup | none |
 | Relay restart/crash | intents redeliver; `keelflow_intent_dedup` absorbs duplicates | none |
 | Job exhausts attempts | `failed` + DLQ row | `dlq_replay` after fixing |
