@@ -1024,16 +1024,25 @@ async def main_async(args) -> int:
                 except Exception as exc:  # noqa: BLE001
                     log(f"drain worker restart race: {exc!r}")
             settle_deadline = time.monotonic() + args.drain_minutes * 60
+            drain_conn = conn
             while time.monotonic() < settle_deadline:
                 try:
-                    live = await (await conn.execute(
+                    live = await (await drain_conn.execute(
                         "SELECT count(*) FROM keelflow_jobs"
                         " WHERE status IN ('pending','claimed','running')"
                         "   AND type NOT LIKE 'human.%%'")).fetchone()
                     if live[0] == 0:
                         break
                 except Exception as exc:  # noqa: BLE001
-                    log(f"drain poll race: {exc!r}")
+                    log(f"drain poll race: {exc!r} — reconnecting")
+                    try:
+                        await drain_conn.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    try:
+                        drain_conn = await _conn(dsn)
+                    except Exception:  # noqa: BLE001 - db may be down
+                        await asyncio.sleep(5)
                 await asyncio.sleep(5)
             await w.stop(timeout=10)
             log(f"drain complete at +"
