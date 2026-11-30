@@ -643,3 +643,30 @@ async def test_zombie_rescue_ignores_young_and_human_rows(env, db):
     assert row[0] == "running"  # untouched — a live owner may exist
     await session.close()
 
+
+@pytest.mark.asyncio
+async def test_zombie_rescue_preserves_future_delays(env, db):
+    """Pending rows with a future run_at are deliberate delays — the
+    rescue must not accelerate them even when ancient-looking."""
+    from keelflow.engine.kernel import as_kernel
+    from keelflow.engine.reconcile import rescue_zombies_once
+
+    keys = env["keys"]
+    keys.present.add("K1")
+    ref = await _start_shell(env)
+    await _activate(env, ref.id)
+    job_id, step_run_id = await _first_step_job(db, ref.id)
+    await db.execute(
+        "UPDATE keelflow_jobs SET status='pending',"
+        " run_at = now() + interval '1 hour',"
+        " updated_at = now() - interval '2 hours' WHERE id=%s", (job_id,))
+    session = await env["storage"].connect()
+    counts = await rescue_zombies_once(session, env["storage"],
+                                       as_kernel(env["kernel"]), after_s=60)
+    assert counts["rescued"] == 0
+    row = await (await db.execute(
+        "SELECT status, run_at > now() + interval '50 minutes' AS future"
+        " FROM keelflow_jobs WHERE id=%s", (job_id,))).fetchone()
+    assert row[0] == "pending" and row[1] is True
+    await session.close()
+

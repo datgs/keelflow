@@ -139,11 +139,19 @@ RESCUE_AFTER_SECONDS = float(
 async def rescue_zombies_once(session, storage: Storage, kernel, *,
                               after_s: float | None = None,
                               limit: int = 50) -> dict[str, int]:
-    """Return progress-stalled claimed/running machine jobs to pending.
+    """Return progress-stalled machine jobs to the live dispatch path.
+
+    Covers two wedge shapes:
+    - `claimed`/`running` rows whose kernel job died past retry — the
+      classic zombie (proven in the database-outage drill: kernel
+      retries abandon running rows and succeed vacuously);
+    - `pending` rows due for dispatch whose kernel row is gone —
+      they sit visible but nothing will ever claim them.
 
     Human/wait rows never carry dispatch pushes and are excluded —
     they are blocked work by design, not zombies. Cancelled rows settle
-    as cancelled instead of redispatching.
+    as cancelled instead of redispatching. Pending rows with a future
+    `run_at` are deliberate delays and left alone.
     """
     after = RESCUE_AFTER_SECONDS if after_s is None else after_s
     counts = {"rescued": 0, "cancelled": 0, "examined": 0}
@@ -153,7 +161,8 @@ async def rescue_zombies_once(session, storage: Storage, kernel, *,
             """
             SELECT id, type, cancel_requested
               FROM keelflow_jobs
-             WHERE status IN ('claimed','running')
+             WHERE ((status IN ('claimed','running'))
+                    OR (status = 'pending' AND run_at < now()))
                AND updated_at < now() - interval '1 second' * %s
                AND type NOT LIKE 'human.%%'
                AND type NOT LIKE 'wait.%%'
@@ -191,7 +200,7 @@ async def rescue_zombies_once(session, storage: Storage, kernel, *,
                        execution_token=NULL, run_at=now(), updated_at=now(),
                        error=coalesce(error, '') ||
                              ' | rescued from zombie state'
-                 WHERE id=%s AND status IN ('claimed','running')
+                 WHERE id=%s AND status IN ('claimed','running','pending')
                 """,
                 (rid,))
             if not cur.rowcount:
@@ -209,6 +218,7 @@ async def rescue_zombies_once(session, storage: Storage, kernel, *,
                 kwargs={"job_id": str(rid), "step_run_id": step_run_id},
                 max_attempts=1,
                 scheduled_at=None,
+                unique_key=f"rescue:{rid}",
                 meta={"job_id": str(rid)},
             )
             await kernel.push_ex(uow, spec)

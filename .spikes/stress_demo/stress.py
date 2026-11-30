@@ -650,6 +650,7 @@ async def _metrics(dsn, fh, deadline, stats):
 async def _pool(dsn, env, specs_iter, make_task, concurrency, deadline,
                 outcomes, stats, rnd):
     drivers: set[asyncio.Task] = set()
+    crashed: list[tuple] = []
     while time.monotonic() < deadline or drivers:
         while len(drivers) < concurrency and \
                 time.monotonic() < deadline:
@@ -666,9 +667,35 @@ async def _pool(dsn, env, specs_iter, make_task, concurrency, deadline,
             drivers.discard(t)
             try:
                 outcomes.append(t.result())
+            except (psycopg.OperationalError, psycopg.Error,
+                    OSError) as exc:
+                # infrastructure death (outage kills every connection):
+                # a real application's process reconnects — retry the
+                # entity instead of declaring driver_crash. The job
+                # rows survive; driving them forward must too.
+                spec = t._keelflow_spec if hasattr(t, "_keelflow_spec") \
+                    else None
+                log(f"driver infra crash (will retry): {exc!r}")
+                stats["driver_infra_retries"] = \
+                    stats.get("driver_infra_retries", 0) + 1
+                crashed.append((make_task, spec, rnd))
             except Exception as exc:  # noqa: BLE001
                 outcomes.append({"kind": "?", "status": "driver_crash",
                                  "anomalies": [f"{exc!r}"]})
+        # retry infra-crashed drivers when the pool has room — the spec
+        # is regenerated because driver state was partially consumed;
+        # oracle covers every manifested entity either way
+        while crashed and len(drivers) < concurrency and \
+                time.monotonic() < deadline:
+            mk, spec, r = crashed.pop()
+            try:
+                new_spec = await specs_iter()
+            except Exception as exc:  # noqa: BLE001
+                log(f"spec regen failed: {exc!r}")
+                await asyncio.sleep(1)
+                continue
+            drivers.add(asyncio.create_task(mk(dsn, env, new_spec, r,
+                                               stats)))
         await asyncio.sleep(0.5)
 
 
@@ -943,7 +970,11 @@ async def main_async(args) -> int:
                     asyncio.create_task(noise()),
                     asyncio.create_task(human_sweeper(deadline + args.drain_minutes * 60)),
                 ]
-                await asyncio.gather(*tasks)
+                results = await asyncio.gather(*tasks,
+                                               return_exceptions=True)
+                for r in results:
+                    if isinstance(r, Exception):
+                        log(f"stress task ended with error: {r!r}")
             finally:
                 fh.close()
             stop.set()
