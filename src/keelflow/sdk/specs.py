@@ -10,15 +10,22 @@ from pydantic import BaseModel
 
 
 class JobStatus(str, Enum):
-    """Strict job-state enum. No custom states."""
+    """Strict job-state enum. No custom states.
 
-    PENDING = "pending"
+    Vocabulary (spec/01): `queued` will progress automatically (worker
+    pickup, upstream conditions); `waiting` requires an event from
+    outside the engine (a person, an external callback); `claimed` an
+    owner exists, not finished; `running` executing. Terminal:
+    done/failed/cancelled/stalled.
+    """
+
+    QUEUED = "queued"
+    WAITING = "waiting"
     CLAIMED = "claimed"
     RUNNING = "running"
     DONE = "done"
     FAILED = "failed"
     CANCELLED = "cancelled"
-    BLOCKED = "blocked"  # waiting on `needs` steps or a human task
     # Terminal, distinct from FAILED: the job never errored — it is
     # invalid because its cross-database protection key is absent from
     # the application (decision 0004). Visible and countable, but needs
@@ -123,7 +130,7 @@ class JobTypeSpec:
     human_task: HumanTaskOptions | None = None
     is_human: bool = False                       # human.* vs machine
     # External-wait job: workflow materialization creates a durable
-    # blocked job row with NO kernel claim; the application resolves it
+    # `waiting` job row with NO kernel claim; the application resolves it
     # later via `signal`/`signal_failure` (e.g. a vendor callback after
     # its own auth + correlation). Requires a `wait.*` type name and is
     # mutually exclusive with `is_human`.

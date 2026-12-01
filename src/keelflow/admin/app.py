@@ -77,7 +77,7 @@ def make_app(dsn: str, host: str = "127.0.0.1", port: int = 8410):
                 f"<html><head><title>{title}</title>"
                 "<style>body{{font-family:monospace;margin:2em}}"
                 "table{{border-collapse:collapse}}td,th{{border:1px solid #ccc;"
-                "padding:4px 8px}} .failed{{color:#b00}} .pending{{color:#a60}}"
+                "padding:4px 8px}} .failed{{color:#b00}} .queued{{color:#a60}} .waiting{{color:#a60}}"
                 " .done{{color:#070}}</style></head><body>"
                 f"{nav}<h1>{title}</h1>{body}</body></html>"
             )
@@ -92,7 +92,9 @@ def make_app(dsn: str, host: str = "127.0.0.1", port: int = 8410):
                 cells = []
                 for c in cols:
                     v = r.get(c)
-                    cls = v if c == "status" and v in ("failed", "pending", "done") else ""
+                    cls = (v if c == "status"
+                       and v in ("failed", "queued", "waiting", "done")
+                       else "")
                     cell = f"<td class='{cls}'>{self._esc(v)}</td>"
                     if c in links:
                         cell = f"<td><a href='{links[c]}{r[c]}'>{self._esc(v)}</a></td>"

@@ -54,7 +54,7 @@ async def _task(db, assignee, type_="human.x@v1"):
         "INSERT INTO keelflow_jobs"
         " (id,type,status,payload,context,attempts,max_attempts,"
         "  run_at,assignee,created_at,updated_at)"
-        " VALUES (gen_random_uuid(),%s,'pending','{}','{}',0,3,"
+        " VALUES (gen_random_uuid(),%s,'waiting','{}','{}',0,3,"
         "         now(),%s,now(),now()) RETURNING id",
         (type_, assignee))).fetchone()
     return str(row[0])
@@ -86,13 +86,20 @@ async def test_unclaimed_task_cannot_be_completed_by_wrong_role(db, human):
     state = await (await db.execute(
         "SELECT status, claimed_by FROM keelflow_jobs WHERE id=%s", (tid,)
     )).fetchone()
-    assert state[0] == "pending" and state[1] is None
+    assert state[0] == "waiting" and state[1] is None
 
 
-async def test_assigned_user_must_complete_even_if_unclaimed(db, human):
+async def test_assigned_user_completes_via_claim(db, human):
+    """Strict completion: even the correct assignee must claim first —
+    ownership only ever comes from a claim action. Wrong users are
+    rejected at both gates."""
     tid = await _task(db, "user:bob")
     with pytest.raises(PermissionError, match="assigned to user:bob"):
         await human.complete(db, tid, Actor.user("alice"))
+    # unclaimed completion is closed even for the right assignee
+    with pytest.raises(ValueError, match="not claimed"):
+        await human.complete(db, tid, Actor.user("bob"))
+    await human.claim(db, tid, Actor.user("bob"))
     await human.complete(db, tid, Actor.user("bob"))
 
 

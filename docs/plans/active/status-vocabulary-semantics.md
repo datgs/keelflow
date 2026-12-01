@@ -591,10 +591,10 @@ follow-up. Silent bypass is not an acceptable third option.
 
 ## Progress
 
-- [ ] S1 spec reconciliation
-- [ ] S2 SDK enum + schema + migration
-- [ ] S3 engine semantics
-- [ ] S4 tests + examples + docs
+- [x] S1 spec reconciliation
+- [x] S2 SDK enum + schema + migration
+- [x] S3 engine semantics
+- [x] S4 tests + examples + docs
 
 ## Decisions
 

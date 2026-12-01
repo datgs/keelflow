@@ -15,9 +15,11 @@ from ..sdk import (
 
 class InMemoryRegistry(Registry):
     #: Permissions the engine itself requires at runtime; pre-registered
-    #: so applications don't have to declare them.
+    #: so applications don't have to declare them. `human.release`
+    #: governs the admin release/reassign intervention primitive
+    #: (spec/05) — deliberately distinct from completion permissions.
     ENGINE_PERMISSIONS: frozenset[str] = frozenset(
-        {"job.cancel", "job.signal"})
+        {"job.cancel", "job.signal", "human.release"})
 
     def __init__(self) -> None:
         self._job_types: dict[str, JobTypeSpec] = {}

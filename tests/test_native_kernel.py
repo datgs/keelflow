@@ -218,14 +218,14 @@ async def test_native_non_dispatch_row_not_claimed(env, db):
     await db.execute(
         "INSERT INTO keelflow_jobs"
         " (id, type, status, payload, context)"
-        " VALUES (%s, 'human.rev@v1', 'pending', %s, %s)",
+        " VALUES (%s, 'human.rev@v1', 'waiting', %s, %s)",
         (job_id, json.dumps({"invoice_id": "i-h"}), json.dumps({})),
     )
     await asyncio.sleep(1.0)
     row = await (await db.execute(
         "SELECT status, claimed_by, dispatch_queued"
         " FROM keelflow_jobs WHERE id=%s", (job_id,))).fetchone()
-    assert row[0] == "pending" and row[1] is None and row[2] is False
+    assert row[0] == "waiting" and row[1] is None and row[2] is False
     assert CALLS == []
 
 
@@ -236,7 +236,7 @@ async def test_native_future_run_at_not_claimed(env, db):
     await asyncio.sleep(1.0)
     row = await (await db.execute(
         "SELECT status FROM keelflow_jobs WHERE id=%s", (job_id,))).fetchone()
-    assert row[0] == "pending"
+    assert row[0] == "queued"
 
 
 @pytest.mark.asyncio
@@ -322,7 +322,7 @@ async def test_native_reap_retires_execution_token(env, db):
     row = await (await db.execute(
         "SELECT status, execution_token FROM keelflow_jobs"
         " WHERE id=%s", (job_id,))).fetchone()
-    assert row == ("pending", None)
+    assert row == ("queued", None)
     # The still-running old execution's fenced writes lose outright —
     # finish raises, report returns False; its handler UoW rolls back.
     session = await storage.connect()
@@ -339,7 +339,7 @@ async def test_native_reap_retires_execution_token(env, db):
     row = await (await db.execute(
         "SELECT status, result FROM keelflow_jobs WHERE id=%s",
         (job_id,))).fetchone()
-    assert row == ("pending", None)
+    assert row == ("queued", None)
 
 
 @pytest.mark.asyncio

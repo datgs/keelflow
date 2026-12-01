@@ -175,7 +175,7 @@ async def dispatch(
             # unless it checkpoints (cooperative_cancel opt-in). The
             # cancel claim is conditioned on cancel_requested=true (the
             # inverse of job_mark_running): without it the job could
-            # never terminalize — it would stay pending/claimed forever.
+            # never terminalize — it would stay queued/claimed forever.
             if cancel_req:
                 execution_token = await storage.job_claim_cancel(
                         uow, job_id, claim_token=execution_token)

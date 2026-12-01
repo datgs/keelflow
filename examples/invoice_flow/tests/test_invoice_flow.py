@@ -188,6 +188,8 @@ async def test_happy_path_sm_to_posted(env, db):
         )).fetchone()
         assert run[0] == "running"
 
+        await env["human"].claim(
+            db, str(gl_task["id"]), Actor.user("gl1"), roles=["gl"])
         await env["human"].complete(
             db, str(gl_task["id"]), Actor.user("gl1"), {"decision": "approve"},
             roles=["gl"])
@@ -227,6 +229,8 @@ async def test_business_reject_and_repost(env, db):
     task = await (await db.execute(
         "SELECT id FROM keelflow_jobs WHERE type='human.review@v1'"
         " AND payload->>'entity_id'='INV-9001'")).fetchone()
+    await env["human"].claim(db, str(task[0]), Actor.user("fin1"),
+                         roles=["finance"])
     await env["human"].complete_and_transition(
         db, str(task[0]), Actor.user("fin1"), "approve", CTX["fin1"],
         roles=["finance"])
@@ -241,6 +245,8 @@ async def test_business_reject_and_repost(env, db):
             if row:
                 break
             await asyncio.sleep(0.1)
+        await env["human"].claim(
+            db, str(row[0]), Actor.user("gl1"), roles=["gl"])
         await env["human"].complete(
             db, str(row[0]), Actor.user("gl1"),
             {"decision": "reject", "note": "wrong cost center"},
@@ -261,10 +267,12 @@ async def test_business_reject_and_repost(env, db):
         for _ in range(150):
             row = await (await db.execute(
                 "SELECT id FROM keelflow_jobs WHERE type='human.gl_check@v1'"
-                " AND status='pending'")).fetchone()
+                " AND status='waiting'")).fetchone()
             if row:
                 break
             await asyncio.sleep(0.1)
+        await env["human"].claim(
+            db, str(row[0]), Actor.user("gl1"), roles=["gl"])
         await env["human"].complete(
             db, str(row[0]), Actor.user("gl1"), {"decision": "approve"},
             roles=["gl"])
@@ -290,6 +298,8 @@ async def test_technical_failure_and_fix_task(env, db):
     task = await (await db.execute(
         "SELECT id FROM keelflow_jobs WHERE type='human.review@v1'"
         " AND payload->>'entity_id'='INV-9002'")).fetchone()
+    await env["human"].claim(db, str(task[0]), Actor.user("fin1"),
+                         roles=["finance"])
     await env["human"].complete_and_transition(
         db, str(task[0]), Actor.user("fin1"), "approve", CTX["fin1"],
         roles=["finance"])
@@ -324,11 +334,13 @@ async def test_technical_failure_and_fix_task(env, db):
         for _ in range(150):
             row = await (await db.execute(
                 "SELECT id FROM keelflow_jobs WHERE type='human.gl_check@v1'"
-                " AND status='pending'")).fetchone()
+                " AND status='waiting'")).fetchone()
             if row:
                 break
             await asyncio.sleep(0.1)
         assert row is not None
+        await env["human"].claim(
+            db, str(row[0]), Actor.user("gl1"), roles=["gl"])
         await env["human"].complete(
             db, str(row[0]), Actor.user("gl1"), {"decision": "approve"},
             roles=["gl"])
@@ -353,6 +365,8 @@ async def test_cancelled_run_new_run_recovery(env, db):
     task = await (await db.execute(
         "SELECT id FROM keelflow_jobs WHERE type='human.review@v1'"
         " AND payload->>'entity_id'='INV-9001'")).fetchone()
+    await env["human"].claim(db, str(task[0]), Actor.user("fin1"),
+                         roles=["finance"])
     await env["human"].complete_and_transition(
         db, str(task[0]), Actor.user("fin1"), "approve", CTX["fin1"],
         roles=["finance"])
@@ -362,7 +376,7 @@ async def test_cancelled_run_new_run_recovery(env, db):
     step_job = await (await db.execute(
         "SELECT j.id FROM keelflow_jobs j"
         " JOIN keelflow_step_runs sr ON sr.job_id = j.id"
-        " WHERE j.status IN ('pending','claimed')"
+        " WHERE j.status IN ('queued','claimed','running','waiting')"
         "   AND j.type NOT LIKE 'human.%'"
         " ORDER BY j.created_at DESC LIMIT 1")).fetchone()
     assert step_job is not None
@@ -398,11 +412,13 @@ async def test_cancelled_run_new_run_recovery(env, db):
         for _ in range(150):
             row = await (await db.execute(
                 "SELECT id FROM keelflow_jobs WHERE type='human.gl_check@v1'"
-                " AND status='pending'")).fetchone()
+                " AND status='waiting'")).fetchone()
             if row:
                 break
             await asyncio.sleep(0.1)
         assert row is not None
+        await env["human"].claim(
+            db, str(row[0]), Actor.user("gl1"), roles=["gl"])
         await env["human"].complete(
             db, str(row[0]), Actor.user("gl1"), {"decision": "approve"},
             roles=["gl"])

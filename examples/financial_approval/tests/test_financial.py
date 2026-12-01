@@ -159,7 +159,7 @@ async def _resolve_wait(db, env, rid, wait_type, outcome="verified"):
         job = await (await db.execute(
             "SELECT j.id FROM keelflow_jobs j"
             " JOIN keelflow_step_runs sr ON sr.job_id = j.id"
-            " WHERE j.type=%s AND j.status IN ('pending','claimed')"
+            " WHERE j.type=%s AND j.status IN ('waiting','claimed')"
             "   AND j.payload->>'request_id' = %s",
             (wait_type, str(rid)))).fetchone()
         if job:
@@ -180,12 +180,14 @@ async def _resolve_wait(db, env, rid, wait_type, outcome="verified"):
 async def _blocked_humans(db, run_id):
     return await (await db.execute(
         "SELECT step_id, job_id FROM keelflow_step_runs"
-        " WHERE run_id=%s AND status='blocked'", (run_id,))).fetchall()
+        " WHERE run_id=%s AND status='waiting'", (run_id,))).fetchall()
 
 
 async def _complete_humans(db, env, run_id, decision="approve"):
     async with (await _conn(False)) as c:
         for row in await _blocked_humans(db, run_id):
+            await env["human"].claim(
+                c, str(row["job_id"]), ACTOR, roles=ALL_ROLES)
             await env["human"].complete(
                 c, str(row["job_id"]), ACTOR, {"decision": decision},
                 roles=ALL_ROLES)
@@ -208,12 +210,12 @@ async def test_full_26_step_run(env, db):
                 "fin.pay_run@v1", {"request_id": rid}, _ctx(), cur)
         run_id = str(ref.id)
 
-        # machine checks complete; USD skips fx; both waits park 'blocked'
+        # machine checks complete; USD skips fx; both waits park 'waiting'
         for s in ("validate", "dedup", "vendor", "tax", "budget",
                   "sanction"):
             await _wait_step(db, run_id, s, "done")
         await _wait_step(db, run_id, "fx", "skipped")
-        await _wait_step(db, run_id, "bank_pre", "blocked")
+        await _wait_step(db, run_id, "bank_pre", "waiting")
         await _resolve_wait(db, env, rid, "wait.bank_preverify@v1")
         await _wait_step(db, run_id, "bank_pre", "done")
         await _wait_step(db, run_id, "risk_score", "done")
@@ -229,13 +231,13 @@ async def test_full_26_step_run(env, db):
                 "SELECT status FROM keelflow_step_runs"
                 " WHERE run_id=%s AND step_id=%s",
                 (run_id, level))).fetchone()
-            want = {"ap_mgr": "blocked",
-                    "ap_ctrl": "skipped" if risk == "low" else "blocked",
-                    "ap_cfo": "blocked" if risk == "high" else "skipped",
-                    "ap_comp": "blocked" if risk == "high" else "skipped",
+            want = {"ap_mgr": "waiting",
+                    "ap_ctrl": "skipped" if risk == "low" else "waiting",
+                    "ap_cfo": "waiting" if risk == "high" else "skipped",
+                    "ap_comp": "waiting" if risk == "high" else "skipped",
                     }[level]
             await _wait_step(db, run_id, level, want)
-            if want == "blocked":
+            if want == "waiting":
                 await _complete_humans(db, env, run_id)
 
         # GL + schedule + bulk line step + bank execute + settle
@@ -251,7 +253,7 @@ async def test_full_26_step_run(env, db):
         live = {r["status"]: r["n"] for r in row_status}
         assert live.get("failed", 0) >= 1   # blank invoice_no line
 
-        await _wait_step(db, run_id, "bank_exec", "blocked")
+        await _wait_step(db, run_id, "bank_exec", "waiting")
         await _resolve_wait(db, env, rid, "wait.bank_execute@v1")
         await _wait_step(db, run_id, "bank_exec", "done")
 
@@ -292,7 +294,7 @@ async def test_low_risk_short_chain(env, db):
         ).fetchone())["risk"]
 
         # complete ap_mgr (always), and any other blocked levels
-        await _wait_step(db, run_id, "ap_mgr", "blocked")
+        await _wait_step(db, run_id, "ap_mgr", "waiting")
         await _complete_humans(db, env, run_id)
         for level in ("ap_ctrl", "ap_cfo", "ap_comp"):
             r = await _blocked_humans(db, run_id)

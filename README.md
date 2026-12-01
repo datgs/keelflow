@@ -121,7 +121,7 @@ permissions, and transactions.
 | Payload schema validation | ✅ | pydantic, at enqueue **and** dispatch |
 | Retry with backoff | ✅ | per job type (`max_attempts`), kernel-tracked |
 | DAG workflows (`needs`, `if:`, `${{ }}` refs) | ✅ | parallel ready steps, code or YAML defs |
-| Human steps in a DAG | ✅ | `human.*` types park the run (`blocked`) |
+| Human steps in a DAG | ✅ | `human.*` types park the run (`waiting`) |
 | External wait steps | ✅ | `wait.*` + `is_external_wait` park the run with no kernel claim; `signal`/`signal_failure` resolve atomically — provider auth + correlation stay app-owned |
 | Business vs technical failure | ✅ | `decision=reject` → `rejected`; retry exhaustion → `failed` |
 | Workflow triggers (SM → run → SM) | ✅ | `on_succeeded/on_rejected/on_failed`, exactly-once callback |
@@ -206,7 +206,7 @@ alphas — pin `keelflow~=0.1.0a2`.
       (remind-after-3-days, escalation windows); builds on the `wait.*`
       step primitive from 0.2
 - [ ] Child workflows — run-as-a-step (`subflow.*`), link run↔run;
-      reuse the `blocked`/parent model proven by `human.*` and bulk
+      reuse the `waiting`/parent model proven by `human.*` and bulk
 - [ ] Second-language conformance harness (spec test suite as JSON cases)
 - [ ] LISTEN/NOTIFY wakeups for lower claim latency
 - [ ] Cron timezone DST audit + per-type rate limits

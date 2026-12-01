@@ -10,7 +10,8 @@ dataclasses:
   quick/CLI use; embed `MERMAID_SNIPPET` once per page to render.
 
 Live overlay: pass per-step/entity status dicts and the renderers style
-nodes accordingly (done/running/blocked/failed/skipped + who-acts-next).
+nodes accordingly (done/queued/waiting/claimed/running/failed/skipped
++ who-acts-next).
 """
 from __future__ import annotations
 
@@ -24,10 +25,13 @@ _FILL = {
     "done": ("#1d3a24", "#b8e6c2"),
     "skipped": ("#262626", "#8a8a8a"),
     "failed": ("#3a1c1c", "#f5bcbc"),
+    "cancelled": ("#3a1c1c", "#f5bcbc"),
+    "stalled": ("#3a1c1c", "#f5bcbc"),
     "running": ("#1c3252", "#bcd6f5"),
     "claimed": ("#1c3252", "#bcd6f5"),
-    "pending": ("#1c3252", "#bcd6f5"),
-    "blocked": ("#3a321a", "#f0dcae"),
+    "queued": ("#1c3252", "#bcd6f5"),
+    "waiting": ("#3a321a", "#f0dcae"),
+    "dormant": ("#262626", "#8a8a8a"),
     "default": ("#2a3040", "#c8d0e0"),
 }
 _EDGE = "#7c8698"
@@ -232,7 +236,7 @@ def state_machine_svg(
 
     for st, (x, y) in pos.items():
         is_cur = st == current
-        fill, txt = _fill("blocked" if is_cur else None)
+        fill, txt = _fill("waiting" if is_cur else None)
         w = 2.6 if is_cur else 1.4
         out.append(
             f'<g><rect x="{x}" y="{y}" width="{NW}" height="{NH}" rx="12"'
@@ -253,7 +257,8 @@ def state_machine_svg(
 def _legend(step_status: dict[str, str], y: float, x0: float) -> str:
     """One-line color key for the statuses actually present."""
     present = []
-    for st in ("done", "blocked", "running", "failed", "skipped", "pending"):
+    for st in ("done", "waiting", "running", "failed", "skipped",
+               "queued", "claimed", "cancelled", "stalled"):
         if st in step_status.values() and st not in present:
             present.append(st)
     parts = []
@@ -299,9 +304,10 @@ def workflow_mermaid(
     step_status = step_status or {}
     job_type_meta = job_type_meta or {}
     style = {"done": ":::kfDone", "skipped": ":::kfSkipped",
-             "failed": ":::kfFailed", "running": ":::kfActive",
-             "claimed": ":::kfActive", "pending": ":::kfActive",
-             "blocked": ":::kfBlocked"}
+             "failed": ":::kfFailed", "cancelled": ":::kfFailed",
+             "stalled": ":::kfFailed", "running": ":::kfActive",
+             "claimed": ":::kfActive", "queued": ":::kfActive",
+             "waiting": ":::kfBlocked"}
     for s in defn.steps:
         human = s.type.startswith("human.")
         label = s.id

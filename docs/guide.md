@@ -272,7 +272,7 @@ async with session.begin() as uow:
 ```
 
 `session.begin()` requires an idle session — it raises when a
-transaction is already pending rather than silently discarding it.
+transaction is already open rather than silently discarding it.
 
 `.payload` takes a dict or `BaseModel` (validated at enqueue AND at
 dispatch). `.run_at(ts)` delays. `.concurrency_key` serializes execution
@@ -317,12 +317,12 @@ await wf.resume_step(conn, ref.id, "ledger", ctx)  # re-enqueue one step
 ```
 
 `resume_run` is the recovery primitive: it resets the failed (or
-business-rejected) step to `pending`, keeps successful siblings `done`,
+business-rejected) step to `queued`, keeps successful siblings `done`,
 and re-executes — same run id, no duplicate success effects.
 
 ### Human steps in a DAG
 
-A step whose type starts with `human.` parks the run (`blocked`) until a
+A step whose type starts with `human.` parks the run (`waiting`) until a
 person completes the task — no kernel claim involved:
 
 ```python
@@ -338,7 +338,7 @@ JobTypeSpec(type="human.gl_check@v1", input_schema=ReviewPayload,
 ### External-wait steps in a DAG
 
 A step whose type is registered with `is_external_wait=True` (`wait.*` namespace)
-parks the run `blocked` the same way — but it is resolved by your
+parks the run `waiting` the same way — but it is resolved by your
 application, not by a person and not by a worker. There is no kernel
 job: a wait step consumes zero worker capacity for as long as it waits.
 
@@ -449,6 +449,30 @@ await human.complete_and_transition(
     conn, task_id, actor, "approve", ctx, note="ok", roles=roles)  # SM tasks
 ```
 
+**Strict completion contract.** Only a task **claimed by the completing
+user** may be completed. Completing an unclaimed (`waiting`) task raises
+`ValueError` even when the actor is the correct assignee — `claimed_by`
+is the audit record of who did the work, and first-claim-wins is the
+contention gate. In a UI, one-click completion SHOULD claim and complete
+in the *same* caller transaction (the client completion pattern, spec
+05): separate commits buy nothing — same row lock, no parallelism — and
+leave a committed intermediate `claimed` state if the process dies
+mid-action. Separate commits remain valid for multi-interaction flows
+(claim-at-open, complete-at-submit). A claim never survives its
+transaction: rolling back after claim releases the task.
+
+Human tasks insert as `waiting` (they need an outside event — a person);
+machine jobs insert as `queued` (self-progressing). Cancelling a
+`waiting` task terminalizes it immediately — there is no owner to honor
+a flag; a `claimed` task is only flagged (`cancel_requested`), and
+completion wins unconditionally once claimed. Release, escalation, and
+admin release/reassign are loss-of-ownership boundaries that check the
+flag: a flagged task terminalizes `cancelled` instead of returning to
+the pool. `release_as_admin`/`reassign` are the operator primitives for
+moving a claimed task off someone (perm `human.release`, granted
+`:all`-scoped — named scopes are invalid for single-object mutating
+actions; mint bare/`job.*` host grants).
+
 Two task kinds:
 
 1. **SM-created** (`creates_job`): payload carries `sm_actions` → use
@@ -459,7 +483,7 @@ Two task kinds:
    run inside the same TX.
 
 `escalate_overdue(conn, older_than_days=N, to_role="lead")` reassigns
-stale pending tasks.
+stale open tasks.
 
 ---
 
@@ -515,16 +539,16 @@ async with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
     for i, row in enumerate(csv_rows):
         await cur.execute(
             "INSERT INTO keelflow_row_status (job_id, row_key, status, data)"
-            " VALUES (%s, %s, 'pending', %s)",
+            " VALUES (%s, %s, 'queued', %s)",
             (ref.id, f"row-{i}", json.dumps(row)))
 ```
 
 - `atomic="chunk"` — a chunk's rows commit together; one bad row fails the
   chunk. `atomic="row"` — per-row commits, bad rows land in the error
   queue without blocking siblings.
-- The parent job partitions pending rows into chunks → `bulk.chunk@v1`
+- The parent job partitions queued rows into chunks → `bulk.chunk@v1`
   children → fan-in marks the parent done when all chunks settle.
-- Kill-resume re-executes only still-`pending` rows.
+- Kill-resume re-executes only still-`queued` rows.
 - Failed rows: `monitoring.rows_list_failed(conn, job_id)`.
 
 ### Row retention — `row_disposition`
@@ -733,9 +757,9 @@ when `keelflow[otel]` is installed (`tracer()` is a no-op otherwise).
 `format_metrics_prometheus(await mon.metrics_snapshot(uow))` renders
 queue depth, pending_due (pending rows already claimable — the
 consumption signal: fresh heartbeat + rising `pending_due` means a
-worker is alive-but-not-consuming), claimed, running, waiting (blocked
+worker is alive-but-not-consuming), claimed, running, waiting
 human/wait steps — separate from stuck work), failed_24h, oldest
-pending, done duration, DLQ depth, worker liveness and scheduler
+queued backlog, done duration, DLQ depth, worker liveness and scheduler
 heartbeat age as Prometheus text. Workers and schedulers upsert
 `keelflow_process_health` rows and monitoring treats a row as alive
 while `last_seen` is fresher than its `stale_after_s` window.
@@ -768,9 +792,9 @@ heartbeat = asyncio.create_task(
 Cancellation is **pre-start by default**. `JobService.cancel(job_id, ctx)`
 (requires the `job.cancel` permission) records a durable request:
 
-- `pending` → `cancelled` immediately (the worker's terminal skip advances
+- `queued`/`waiting` → `cancelled` immediately (the worker's terminal skip advances
   any owning workflow step when the kernel job is delivered).
-- `claimed`/`running`/`blocked` → `cancel_requested=true`, status kept —
+- `claimed`/`running` → `cancel_requested=true`, status kept —
   the job drains to `done`/`failed` unless it opted into checkpoints.
 - Terminal jobs and repeated requests are idempotent no-ops.
 

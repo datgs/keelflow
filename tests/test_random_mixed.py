@@ -183,7 +183,7 @@ async def test_mixed_lifecycle_random_dag(env, db, seed):
         for s in leaves:
             kind = kinds[s]
             if kind in _EVENTS:
-                row = await _wait_step(db, run.id, s, {"blocked"})
+                row = await _wait_step(db, run.id, s, {"waiting"})
                 jobs[s] = str(row[1])
 
         # build per-step event plans then interleave (order preserved
@@ -230,6 +230,7 @@ async def test_mixed_lifecycle_random_dag(env, db, seed):
                 if kind == "human.gate@v1":
                     decision = "reject" if plan == "reject" else "approve"
                     async with (await _conn(False)) as conn:
+                        await env["human"].claim(conn, jid, _ACTOR)
                         await env["human"].complete(
                             conn, jid, _ACTOR, {"decision": decision})
                 elif plan == "fail":
@@ -297,7 +298,7 @@ async def test_mixed_lifecycle_random_dag(env, db, seed):
                 "SELECT status FROM keelflow_step_runs"
                 " WHERE run_id=%s AND step_id=%s", (run.id, s))
             ).fetchone()
-            assert step[0] == "blocked"
+            assert step[0] == "waiting"
         # tail only runs when nothing failed/cancelled and all leaves
         # resolved
         tail = await (await db.execute(
@@ -306,7 +307,7 @@ async def test_mixed_lifecycle_random_dag(env, db, seed):
         if rr[0] == "done":
             assert tail[0] == "done"
         else:
-            assert tail[0] == "pending"
+            assert tail[0] == "queued"
     finally:
         await w.stop(timeout=5)
 
@@ -334,7 +335,7 @@ async def test_multi_run_event_interleave(env, db, seed):
         for i, r in enumerate(runs):
             waits[i] = {}
             for sid in ("w0", "w1"):
-                row = await _wait_step(db, r.id, sid, {"blocked"})
+                row = await _wait_step(db, r.id, sid, {"waiting"})
                 waits[i][sid] = str(row[1])
 
         # per-run plans: one wait resolves, the other varies
@@ -388,10 +389,10 @@ async def test_multi_run_event_interleave(env, db, seed):
                     "SELECT status FROM keelflow_step_runs"
                     " WHERE run_id=%s AND step_id=%s", (r.id, sid)
                 )).fetchone()
-                # open wait: job 'pending', step 'blocked' — legal pair;
+                # open wait: job 'waiting', step 'waiting' — legal pair;
                 # resolved waits: statuses must agree exactly
                 assert (job[0], step[0]) in (
-                    ("pending", "blocked"), ("done", "done"),
+                    ("waiting", "waiting"), ("done", "done"),
                     ("failed", "failed"), ("cancelled", "cancelled")
                 ), (i, sid, job, step)
     finally:

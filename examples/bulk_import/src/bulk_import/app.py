@@ -155,7 +155,7 @@ async def imports(request: Request):
         tasks = await (await conn.execute(
             "SELECT count(*) AS n FROM keelflow_jobs"
             " WHERE type LIKE 'human.%'"
-            " AND status IN ('pending','claimed')")).fetchone()
+            " AND status IN ('waiting','claimed')")).fetchone()
     return i18n.render(templates, request, "imports.html", {
         "nav": _nav(request), "imports": rows,
         "runs": {int(r["imp"]): r for r in runs},
@@ -252,7 +252,7 @@ async def detail(request: Request, iid: int):
     blocked = []
     if detail_:
         blocked = [st for st in detail_["steps"]
-                   if st["status"] in ("blocked", "claimed")
+                   if st["status"] in ("waiting", "claimed")
                    and st["type"].startswith("human.")]
         meta = {}
         for st in detail_["steps"]:
@@ -395,7 +395,7 @@ async def job(request: Request, job_id: str):
         "nav": _nav(request), "job": r,
         "stats": stats,
         "chunks": chunks,
-        "can_cancel": r and r["status"] in ("pending", "claimed", "running"),
+        "can_cancel": r and r["status"] in ("queued", "waiting", "claimed", "running"),
     })
 
 

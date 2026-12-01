@@ -159,7 +159,7 @@ async def _stage(db, job_id: str, keys: list[str]):
     for k in keys:
         await db.execute(
             "INSERT INTO keelflow_row_status (job_id, row_key, status, data)"
-            " VALUES (%s, %s, 'pending', %s)",
+            " VALUES (%s, %s, 'queued', %s)",
             (job_id, k, '{"v": 1}'),
         )
 
@@ -346,7 +346,7 @@ async def test_resume_pending_only_after_crash(env, db):
 
     chunk_id = _uuid.uuid4()
     await db.execute(
-        "INSERT INTO keelflow_chunks (id, job_id, idx, status) VALUES (%s,%s,0,'pending')",
+        "INSERT INTO keelflow_chunks (id, job_id, idx, status) VALUES (%s,%s,0,'queued')",
         (chunk_id, parent),
     )
     await db.execute(
@@ -731,7 +731,7 @@ async def test_batch_malformed_result_rolls_back_and_retries(env, db, mode):
     rows = await (await db.execute(
         "SELECT status, count(*) FROM keelflow_row_status"
         " WHERE job_id=%s GROUP BY status", (parent,))).fetchall()
-    assert dict(rows) == {"pending": 3}
+    assert dict(rows) == {"queued": 3}
     applied = await (await db.execute(
         "SELECT count(*) FROM test_domain")).fetchone()
     assert applied[0] == 0
@@ -783,4 +783,4 @@ async def test_batch_only_handler_rejected_with_row_atomic(env, db):
     rows = await (await db.execute(
         "SELECT status, count(*) FROM keelflow_row_status"
         " WHERE job_id=%s GROUP BY status", (parent,))).fetchall()
-    assert dict(rows) == {"pending": 2}
+    assert dict(rows) == {"queued": 2}

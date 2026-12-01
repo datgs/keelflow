@@ -8,10 +8,10 @@ a scheduler crash/restart can never double-enqueue the same slot.
 
 Overlap policies (design decision #10):
 - `skip` (default): do nothing if the type's previous job is still
-  pending/running.
+  live (queued/running).
 - `queue`: always enqueue (unique_key still prevents same-slot dupes).
 - `kill_previous`: cooperative cancellation of the previous job, then
-  enqueue. A pending job is cancelled outright; a claimed/running job
+  enqueue. A queued job is cancelled outright; a claimed/running job
   is flagged `cancel_requested` and runs to completion — this is a
   drain, not a force-kill.
 
@@ -105,7 +105,7 @@ async def tick(
             if live and cron.overlap == "skip":
                 continue
             if live and cron.overlap == "kill_previous":
-                # Cooperative cancel: pending jobs are cancelled before
+                # Cooperative cancel: queued jobs are cancelled before
                 # dispatch can run them; claimed/running jobs only get
                 # the flag and run to completion (cancel does not
                 # interrupt an in-flight handler).

@@ -2,7 +2,7 @@
 
 State model (`keelflow_workflow_runs` / `keelflow_step_runs`):
 
-- `start()` creates the run + a `pending` step_run per definition step, then
+- `start()` creates the run + a `queued` step_run per definition step, then
   `advance()` enqueues jobs for every step whose `needs` are all done and
   whose `if:` guard holds (steps that fail the guard become `skipped`).
 - Each step job carries `meta.step_run_id`; when `worker.dispatch` finishes
@@ -13,8 +13,8 @@ State model (`keelflow_workflow_runs` / `keelflow_step_runs`):
 - `inputs` interpolation: `${{ inputs.X }}` / `${{ steps.Y.outputs.Z }}` in
   step `input` values resolve at enqueue time.
 - `resume_step()` re-enqueues a failed step's job (same step_run, attempts+1).
-- A run is `done` when no step_run is pending/running/blocked; `failed`
-  when a step failed and no retry has been requested.
+- A run is `done` when no step_run is queued/waiting/claimed/running;
+  `failed` when a step failed and no retry has been requested.
 """
 from __future__ import annotations
 
@@ -265,7 +265,7 @@ async def advance_run(
     # dependents' needs either, so they terminalize the run like a
     # failure (outcome 'cancelled', not 'succeeded').
     active = [s for s in step_runs
-              if s["status"] in ("pending", "claimed", "running", "blocked")]
+              if s["status"] in ("queued", "waiting", "claimed", "running")]
     # A stalled step means the run's protection key never materialized
     # — the whole workflow is invalid regardless of other steps, and
     # nothing downstream may run.
@@ -284,14 +284,14 @@ async def advance_run(
         await _finish_run(uow, storage, run_id, registry, outcome, step_runs)
         return
     # human steps park the run without a machine job to wait on — still
-    # 'running' while any human step is pending.
+    # 'running' while any human step is queued or waiting.
     by_id = {s["step_id"]: s for s in step_runs}
     done_ids = {s["step_id"] for s in step_runs if s["status"] in ("done", "skipped")}
     skipped_ids: set[str] = set()
 
     for spec_step in defn.steps:
         sr = by_id.get(spec_step.id)
-        if sr is None or sr["status"] != JobStatus.PENDING.value or sr["job_id"]:
+        if sr is None or sr["status"] != JobStatus.QUEUED.value or sr["job_id"]:
             continue
         if not set(spec_step.needs).issubset(done_ids):
             continue
@@ -335,7 +335,7 @@ async def advance_run(
     if any(s["status"] == "failed" for s in step_runs):
         await _finish_run(uow, storage, run_id, registry, "failed", step_runs)
     elif not any(
-        s["status"] in ("pending", "claimed", "running", "blocked")
+        s["status"] in ("queued", "waiting", "claimed", "running")
         for s in step_runs
         if s["id"] not in skipped_ids
     ):
@@ -486,6 +486,9 @@ async def _spawn_failure_task(
         id=str(job_id), type=type_name,
         payload={"entity_type": entity.type, "entity_id": entity.id},
         context=ctx_to_dict(child_ctx),
+        status=(JobStatus.WAITING.value
+                if type_name.startswith("human.")
+                else JobStatus.QUEUED.value),
         max_attempts=spec.retry.max_attempts if spec.retry else 3,
         run_at=now,
         assignee=(spec.human_task
@@ -516,14 +519,18 @@ async def _enqueue_step(
         uow,
         _kernel_job(job_id, spec_step.type, spec, step_run_id=sr["id"]),
     )
-    await storage.step_attach_job(uow, str(sr["id"]), str(job_id), "claimed")
+    await storage.step_attach_job(
+        uow, str(sr["id"]), str(job_id), JobStatus.CLAIMED.value)
 
 
 async def _enqueue_human_step(
     uow, storage: Storage, sr, spec_step, spec, run_row, step_runs,
     parent_ctx, kernel,
 ) -> None:
-    """Human step: durable job row, no kernel claim (people claim via Inbox)."""
+    """Human step: durable job row, no kernel claim (people claim via Inbox).
+
+    Inserted `waiting` — nothing automatic ever progresses it: the job
+    advances only when a person claims and completes it."""
     inputs = resolve_inputs(spec_step.input, run_row["inputs"], step_runs)
     job_id = uuid.uuid4()
     child_ctx = _child_ctx(parent_ctx, job_id)
@@ -532,13 +539,14 @@ async def _enqueue_human_step(
     await storage.job_insert(uow, JobInsert(
         id=str(job_id), type=spec_step.type, payload=inputs,
         context=ctx_to_dict(child_ctx),
+        status=JobStatus.WAITING.value,
         max_attempts=spec.retry.max_attempts if spec.retry else 3,
         run_at=now,
         assignee=_spec_assignee(spec),
         due_at=_spec_due_at(spec, now),
     ))
     await storage.step_attach_job(
-        uow, str(sr["id"]), str(job_id), JobStatus.BLOCKED.value)
+        uow, str(sr["id"]), str(job_id), JobStatus.WAITING.value)
 
 
 async def _enqueue_wait_step(
@@ -558,11 +566,12 @@ async def _enqueue_wait_step(
     await storage.job_insert(uow, JobInsert(
         id=str(job_id), type=spec_step.type, payload=inputs,
         context=ctx_to_dict(child_ctx),
+        status=JobStatus.WAITING.value,
         max_attempts=spec.retry.max_attempts if spec.retry else 3,
         run_at=now,
     ))
     await storage.step_attach_job(
-        uow, str(sr["id"]), str(job_id), JobStatus.BLOCKED.value)
+        uow, str(sr["id"]), str(job_id), JobStatus.WAITING.value)
     await storage.outbox_insert(uow, "wait.opened", {
         "job_id": str(job_id),
         "type": spec_step.type,

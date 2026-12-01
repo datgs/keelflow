@@ -241,7 +241,7 @@ class _BenchH(BulkJobHandler):
         t = time.perf_counter()
         await cur.execute(
             "INSERT INTO keelflow_row_status (job_id,row_key,status,data)"
-            " SELECT %s, 'r-'||row_no, 'pending',"
+            " SELECT %s, 'r-'||row_no, 'queued',"
             " jsonb_build_object('sku', sku, 'name', name, 'price', price,"
             " 'qty', qty, 'batch_id', %s::text)"
             " FROM bench_staging WHERE batch_id=%s ORDER BY row_no",
@@ -491,7 +491,7 @@ async def verify_keelflow(conn, job_id: str, batch_id: str, n: int,
         "SELECT status, count(*) FROM keelflow_row_status"
         " WHERE job_id=%s GROUP BY status", (job_id,))).fetchall()
     live = dict(rows)
-    for st in ("pending", "processing"):
+    for st in ("queued", "running"):
         if live.get(st):
             problems.append(f"{live[st]} rows stranded in {st!r}")
     got_errs = dict(await (await conn.execute(

@@ -137,7 +137,7 @@ async def _wait_run(db, run_id, timeout=120):
 async def _blocked(db, run_id, step_id):
     r = await (await db.execute(
         "SELECT job_id FROM keelflow_step_runs"
-        " WHERE run_id=%s AND step_id=%s AND status='blocked'",
+        " WHERE run_id=%s AND step_id=%s AND status='waiting'",
         (run_id, step_id))).fetchone()
     return str(r["job_id"]) if r else None
 
@@ -155,7 +155,7 @@ async def test_full_import_approve(env, db):
                 "imp.import@v1", {"import_id": iid}, _ctx(), cur)
 
         # map task appears after preview
-        await _wait_step(db, ref.id, "map", "blocked")
+        await _wait_step(db, ref.id, "map", "waiting")
         job_id = await _blocked(db, ref.id, "map")
         async with (await _conn(False)) as c:
             await env["human"].claim(c, job_id, OPS, roles=["operations"])
@@ -191,9 +191,10 @@ async def test_full_import_approve(env, db):
         assert nchunks["n"] == 1           # 120 rows < chunk_size 5000
 
         # approve → process runs only on approve
-        await _wait_step(db, ref.id, "approve", "blocked")
+        await _wait_step(db, ref.id, "approve", "waiting")
         ajob = await _blocked(db, ref.id, "approve")
         async with (await _conn(False)) as c:
+            await env["human"].claim(c, ajob, REV, roles=["reviewer"])
             await env["human"].complete(
                 c, ajob, REV, {"decision": "approve"},
                 roles=["reviewer"])
@@ -224,9 +225,10 @@ async def test_reject_skips_process_and_aborts(env, db):
                 c.cursor() as cur:
             ref = await env["wf"].start(
                 "imp.import@v1", {"import_id": iid}, _ctx(), cur)
-        await _wait_step(db, ref.id, "map", "blocked")
+        await _wait_step(db, ref.id, "map", "waiting")
         job_id = await _blocked(db, ref.id, "map")
         async with (await _conn(False)) as c:
+            await env["human"].claim(c, job_id, OPS, roles=["operations"])
             await env["human"].complete(
                 c, job_id, OPS,
                 {"decision": "approve",
@@ -234,9 +236,10 @@ async def test_reject_skips_process_and_aborts(env, db):
                              "price": "unit_price", "stock": "qty"}},
                 roles=["operations"])
             await c.commit()
-        await _wait_step(db, ref.id, "approve", "blocked")
+        await _wait_step(db, ref.id, "approve", "waiting")
         ajob = await _blocked(db, ref.id, "approve")
         async with (await _conn(False)) as c:
+            await env["human"].claim(c, ajob, REV, roles=["reviewer"])
             await env["human"].complete(
                 c, ajob, REV, {"decision": "reject"},
                 roles=["reviewer"])

@@ -227,7 +227,7 @@ async def test_e2e_scenario(env, db):
         for k in keys:
             await cur.execute(
                 "INSERT INTO keelflow_row_status (job_id, row_key, status, data)"
-                " VALUES (%s, %s, 'pending', %s)",
+                " VALUES (%s, %s, 'queued', %s)",
                 (ref.id, k, __import__("json").dumps({"sku": k})),
             )
 

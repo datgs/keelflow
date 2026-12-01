@@ -116,7 +116,7 @@ async def oracle(conn, n_items: int) -> bool:
     jobs = await _jobs_by_status(conn)
     done = jobs.get("done", 0)
     live_machine = sum(
-        jobs.get(s, 0) for s in ("pending", "claimed", "running"))
+        jobs.get(s, 0) for s in ("queued", "claimed", "running"))
     print(f"  oracle: items={n_items} rows={rows} jobs done={done} "
           f"live machine jobs={live_machine}")
     ok = rows == n_items and done >= n_items and live_machine == 0
@@ -261,8 +261,8 @@ async def drill(dsn: str, n_items: int, docker: bool,
         cur2 = await conn.execute(
             "UPDATE keelflow_jobs SET status='running',"
             " updated_at = now() - interval '20 minutes'"
-            " WHERE id=%s AND status='pending'", (ref.id,))
-        assert cur2.rowcount == 1, "zombie setup: row must be pending"
+            " WHERE id=%s AND status='queued'", (ref.id,))
+        assert cur2.rowcount == 1, "zombie setup: row must be queued"
         kcur = await conn.execute(
             f"UPDATE {KERNEL_PREFIX}jobs SET state='succeeded',"
             " completed_at=now() WHERE meta->>'job_id' = %s"

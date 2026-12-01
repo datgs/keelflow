@@ -68,7 +68,7 @@ class JobInsert:
     type: str
     payload: dict[str, Any]
     context: dict[str, Any]
-    status: str = "pending"
+    status: str = "queued"
     max_attempts: int = 3
     run_at: datetime | None = None
     concurrency_key: str | None = None
@@ -163,7 +163,7 @@ class Storage(Protocol):
         Two claim models share this contract:
 
         - `claim_token=None` (engine-owned claim — chancy/dispatch):
-          pending or running → running, mints a fresh non-reusable
+          queued or running → running, mints a fresh non-reusable
           `execution_token` and increments `attempts` (the attempt is
           counted when the dispatch starts, not per kernel delivery).
           A `claimed` row carrying a token belongs to a kernel claim
@@ -215,7 +215,7 @@ class Storage(Protocol):
         ...
 
     async def job_cancel_request(self, uow: UnitOfWork, job_id: str) -> str | None:
-        """Flag cooperative cancel; pending → cancelled immediately.
+        """Flag cooperative cancel; unowned (queued/waiting) → cancelled immediately.
         Returns the post-update status, or None when the job was not
         live (terminal or missing)."""
         ...
@@ -241,7 +241,7 @@ class Storage(Protocol):
         ...
 
     async def job_retry_reset(self, uow: UnitOfWork, job_id: str) -> int:
-        """Ops action: failed → pending, attempts=0. Rows changed."""
+        """Ops action: failed → queued, attempts=0. Rows changed."""
         ...
 
     async def job_attempts(
@@ -286,6 +286,12 @@ class Storage(Protocol):
         result: dict[str, Any] | None = None,
         assignee: str | None = None,
     ) -> None: ...
+
+    async def tasks_overdue_open(
+        self, uow: UnitOfWork, older_than_days: int
+    ) -> list[dict[str, Any]]:
+        """Overdue open human tasks, row-locked for per-row handling."""
+        ...
 
     async def tasks_escalate_overdue(
         self, uow: UnitOfWork, older_than_days: int, to_role: str
@@ -336,7 +342,7 @@ class Storage(Protocol):
         run_id: str,
         steps: list[tuple[str, str]],
     ) -> None:
-        """Insert pending step_runs: [(step_id, type)]."""
+        """Insert queued step_runs: [(step_id, type)]."""
         ...
 
     async def run_get(
@@ -373,7 +379,7 @@ class Storage(Protocol):
         ...
 
     async def step_reset(self, uow: UnitOfWork, step_run_id: str) -> None:
-        """pending + job_id cleared + attempts+1 — resume path."""
+        """queued + job_id cleared + attempts+1 — resume path."""
         ...
 
     async def run_set_status(
@@ -430,7 +436,7 @@ class Storage(Protocol):
     # ── bulk ─────────────────────────────────────────────────────
 
     async def bulk_pending_count(self, uow: UnitOfWork, job_id: str) -> int:
-        """Unchunked pending rows — partition input."""
+        """Unchunked queued rows — partition input."""
         ...
 
     async def bulk_partition(
@@ -440,7 +446,7 @@ class Storage(Protocol):
         chunk_size: int,
         chunk_ids: list[Any],
     ) -> tuple[int, int]:
-        """Claim pending unchunked rows, create the pre-generated
+        """Claim queued unchunked rows, create the pre-generated
         chunks, stamp rows with their chunk id. Returns
         (rows_mapped, chunks_created)."""
         ...

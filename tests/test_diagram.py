@@ -34,7 +34,7 @@ def test_workflow_svg_layers_parallel_steps_and_keeps_legend_clear():
     svg = workflow_svg(
         definition,
         step_status={"start": "done", "check_a": "done", "check_b": "failed",
-                     "review": "blocked"},
+                     "review": "waiting"},
         job_type_meta={"human.review@v1": {"assignee": "finance"}},
     )
     boxes = _boxes(svg)

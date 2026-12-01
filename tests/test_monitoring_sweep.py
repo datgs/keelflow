@@ -68,7 +68,7 @@ async def test_sweep_terminal_jobs_cascades_and_is_idempotent(db):
         " VALUES (%s, 0, 'done')", (old,))
     await _job(db, "done", 2)          # recent terminal — kept
     await _job(db, "running", 40)      # in flight — kept
-    await _job(db, "pending", 40)      # never touched
+    await _job(db, "queued", 40)       # never touched
 
     out = await svc.purge_expired_records(db, jobs_days=30)
     assert out["jobs"] == 1
@@ -77,7 +77,7 @@ async def test_sweep_terminal_jobs_cascades_and_is_idempotent(db):
     assert await _count(db, "keelflow_jobs",
                         "WHERE status='done'") == 1
     assert await _count(db, "keelflow_jobs",
-                        "WHERE status IN ('running','pending')") == 2
+                        "WHERE status IN ('running','queued')") == 2
 
     again = await svc.purge_expired_records(db, jobs_days=30)                # idempotent
     assert all(v == 0 for v in again.values())

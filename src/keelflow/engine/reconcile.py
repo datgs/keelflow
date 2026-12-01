@@ -8,7 +8,7 @@ kernel retries that abandon a `running` row because dispatch refuses
 to adopt it, then succeed vacuously). Without rescue the row is stuck
 forever AND invisible to retry: the exact no-silent-loss violation.
 The rescue pass returns rows with no forward progress past a generous
-threshold to `pending` and re-pushes them — the same lease-expiry
+threshold to `queued` and re-pushes them — the same lease-expiry
 semantics as the native reaper, generalized across kernels. Cancelled
 rows settle as cancelled instead of redispatching.
 
@@ -134,7 +134,7 @@ async def reconcile_dormant_once(
 # settlement), a missed rescue costs a permanently stuck job.
 #
 # Interaction with the native reaper: both return lease-dead rows to
-# pending. They cannot fight — both writes are conditional on the
+# queued. They cannot fight — both writes are conditional on the
 # non-terminal status, whoever commits first wins, the loser's UPDATE
 # matches nothing. Native leases usually expire long before this
 # threshold, so the reaper handles native rows and this sweep is the
@@ -158,13 +158,13 @@ async def rescue_zombies_once(session, storage: Storage, kernel, *,
     - `claimed`/`running` rows whose kernel job died past retry — the
       classic zombie (proven in the database-outage drill: kernel
       retries abandon running rows and succeed vacuously);
-    - `pending` rows due for dispatch whose kernel row is gone —
+    - `queued` rows due for dispatch whose kernel row is gone —
       they sit visible but nothing will ever claim them.
 
     Human/wait rows never carry dispatch pushes and are excluded —
-    they are blocked work by design, not zombies. Cancelled rows settle
-    as cancelled instead of redispatching. Pending rows with a future
-    `run_at` are deliberate delays and left alone.
+    they are externally-driven work by design, not zombies. Cancelled
+    rows settle as cancelled instead of redispatching. Queued rows with
+    a future `run_at` are deliberate delays and left alone.
     """
     after = RESCUE_AFTER_SECONDS if after_s is None else after_s
     counts = {"rescued": 0, "cancelled": 0, "examined": 0}
@@ -175,7 +175,7 @@ async def rescue_zombies_once(session, storage: Storage, kernel, *,
             SELECT id, type, cancel_requested
               FROM keelflow_jobs
              WHERE ((status IN ('claimed','running'))
-                    OR (status = 'pending' AND run_at < now()))
+                    OR (status = 'queued' AND run_at < now()))
                AND updated_at < now() - interval '1 second' * %s
                AND type NOT LIKE 'human.%%'
                AND type NOT LIKE 'wait.%%'
@@ -209,11 +209,11 @@ async def rescue_zombies_once(session, storage: Storage, kernel, *,
             await cur.execute(
                 """
                 UPDATE keelflow_jobs
-                   SET status='pending', claimed_by=NULL, lease_until=NULL,
+                   SET status='queued', claimed_by=NULL, lease_until=NULL,
                        execution_token=NULL, run_at=now(), updated_at=now(),
                        error=coalesce(error, '') ||
                              ' | rescued from zombie state'
-                 WHERE id=%s AND status IN ('claimed','running','pending')
+                 WHERE id=%s AND status IN ('claimed','running','queued')
                 """,
                 (rid,))
             if not cur.rowcount:
@@ -236,7 +236,7 @@ async def rescue_zombies_once(session, storage: Storage, kernel, *,
             )
             await kernel.push_ex(uow, spec)
         log.warning(
-            "zombie job %s (%s) rescued to pending after %.0fs without "
+            "zombie job %s (%s) rescued to queued after %.0fs without "
             "progress — re-dispatched", rid, row[1], after)
         counts["rescued"] += 1
     return counts

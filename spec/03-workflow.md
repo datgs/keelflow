@@ -23,12 +23,13 @@ Anything else → `DefinitionError` at load.
 
 ## Runtime semantics
 
-- `start(name, inputs, ctx, tx)` creates run + all step_runs `pending`,
+- `start(name, inputs, ctx, tx)` creates run + all step_runs `queued`,
   in `tx`.
-- `advance_run` (called on each step completion): for every `pending`
+- `advance_run` (called on each step completion): for every `queued`
   step whose `needs` are all `done` and whose `if:` is true, enqueue its
-  job — for human and `is_external_wait` types, insert job row only (no kernel
-  claim) and mark step `blocked`; wait steps additionally emit a
+  job — machine steps attach as `claimed` (dispatched); for human and
+  `is_external_wait` types, insert the job row `waiting` only (no kernel
+  claim) and attach the step as `waiting`; wait steps additionally emit a
   metadata-only `wait.opened` outbox event (`job_id`, `type`, `step_id`,
   `run_id`).
 - A step whose `if:` is false → `done` with skipped marker.
@@ -36,10 +37,12 @@ Anything else → `DefinitionError` at load.
   `correlation_id` inherited.
 - A graph MUST be able to show **multiple active nodes** — `status` per
   step_run is the source of truth; runs are not a single-cursor FSM.
+  A run stays `running` while any step is non-terminal — including
+  steps parked `waiting` on humans or external callbacks.
 
 ## Terminal outcome
 
-When no step is `pending|claimed|running|blocked` the run terminalizes:
+When no step is `queued|waiting|claimed|running` the run terminalizes:
 
 | Condition | run.status | terminal_outcome |
 |---|---|---|
@@ -95,7 +98,7 @@ guard (the initiating actor was authorized at trigger time) but still
 validate the transition.
 
 `resume_run(conn, run_id, ctx)` reopens a run whose outcome is
-`rejected` or `failed`: the offending step resets to `pending`
+`rejected` or `failed`: the offending step resets to `queued`
 (successful siblings stay `done`), the entity's failure-exit transition
 (`repost`/`retry_post` style) applies, and the run re-executes in place.
 Exactly-once: resuming a non-terminal run raises.
@@ -111,9 +114,10 @@ remain the job stays `running`; at exhaustion it is terminalized
 
 - Retry policy is per job type (`max_attempts`, backoff+jitter); kernel
   owns attempt counter.
-- `cancel_requested` is cooperative and pre-start by default: pending
-  jobs finish `cancelled`, running jobs drain unless their type opted
-  into `cooperative_cancel` checkpoints (`spec/02`). The worker never
+- `cancel_requested` is cooperative and pre-start by default: queued
+  machine jobs finish `cancelled`, running jobs drain unless their type
+  opted into `cooperative_cancel` checkpoints; human/wait jobs follow
+  the ownership-boundary policy (`spec/02`). The worker never
   invokes `on_cancel`; kernel must not force-kill mid-transaction.
 
 ## Resume-from-failed-step

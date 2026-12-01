@@ -117,7 +117,7 @@ async def test_commit_makes_job_visible(service, db, kernel):
         (ref.id,),
     )).fetchone()
     assert row[0] == "invoice.match@v1"
-    assert row[1] == JobStatus.PENDING.value
+    assert row[1] == JobStatus.QUEUED.value
     assert row[2]["actor"]["id"] == "u_test"
     assert row[2]["correlation_id"] == "corr-1"
     assert row[3] == 3

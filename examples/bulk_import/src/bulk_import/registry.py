@@ -129,7 +129,7 @@ class _ImportBulk(BulkJobHandler):
         # it all happens inside this dispatch transaction.
         await cur.execute(
             "INSERT INTO keelflow_row_status (job_id, row_key, status, data)"
-            " SELECT %s, 'row-'||row_no, 'pending',"
+            " SELECT %s, 'row-'||row_no, 'queued',"
             " jsonb_build_object('cells', data, 'mapping', %s::jsonb,"
             " 'import_id', %s)"
             " FROM demo_import_raw WHERE import_id=%s ORDER BY row_no",

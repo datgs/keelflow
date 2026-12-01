@@ -5,9 +5,9 @@ Three levels: parent job → chunks → rows.
 ## Flow
 
 1. Caller enqueues bulk job + INSERTs staging rows into
-   `keelflow_row_status (job_id, row_key, status='pending', data)` —
+   `keelflow_row_status (job_id, row_key, status='queued', data)` —
    same TX (durable intent).
-2. Parent handler (`BulkJobHandler.run`) partitions pending+unchunked
+2. Parent handler (`BulkJobHandler.run`) partitions queued+unchunked
    rows into `keelflow_chunks` (idempotent) and enqueues one chunk job
    per chunk — **inside its own dispatch TX** (`ctx.uow`), so rows staged
    by a subclass's `run` (or by the enclosing workflow step) are
@@ -20,12 +20,12 @@ Three levels: parent job → chunks → rows.
    stage rows with one `INSERT … SELECT` (or `COPY`) that builds the
    `data` JSONB server-side — e.g.
    `INSERT INTO keelflow_row_status … SELECT job_id, 'row-'||row_no,
-   'pending', jsonb_build_object(…) FROM staging_table` — instead of
+   'queued', jsonb_build_object(…) FROM staging_table` — instead of
    fetching rows to Python and `executemany`-ing them back. Measured
    ~2× faster at 1M rows in the bulk_import benchmark; the atomicity
    contract is unchanged because the statement still runs in `ctx.uow`.
-3. Chunk handler claims chunk, resets stranded `processing` rows to
-   `pending` (kill-resume), processes rows via `process_row(ctx, row, tx)`:
+3. Chunk handler claims chunk, resets stranded `running` rows to
+   `queued` (kill-resume), processes rows via `process_row(ctx, row, tx)`:
    - `atomic='chunk'` (default): all rows in ONE transaction; a failing
      row rolls back the chunk and is recorded `failed` (with error) in a
      follow-up TX so the error queue remains observable.
@@ -44,7 +44,7 @@ diagnostic.
 
 MUST, in the one chunk transaction:
 
-1. Receive ALL of the chunk's pending rows (bounded by `chunk_size`),
+1. Receive ALL of the chunk's queued rows (bounded by `chunk_size`),
    each carrying engine `id`, `row_key`, and `data`.
 2. Return exactly one `BatchRowResult` per input engine row id
    (order irrelevant; `row_key` is NOT a correlation key — it is
@@ -57,11 +57,11 @@ MUST, in the one chunk transaction:
 
 - A raised exception or a malformed result list (missing, duplicate,
   or unknown row ids; wrong type) rolls back the whole chunk. The
-  chunk job retries under its retry policy — attempt budget is copied
-  from the PARENT bulk type's registered `RetryPolicy`; only the last
-  allowed attempt terminalizes the chunk (`failed`) and seals the
-  parent via fan-in. A transient failure of a non-exhausted chunk
-  leaves rows `pending` for redelivery; no partial state is visible.
+   chunk job retries under its retry policy — attempt budget is copied
+   from the PARENT bulk type's registered `RetryPolicy`; only the last
+   allowed attempt terminalizes the chunk (`failed`) and seals the
+   parent via fan-in. A transient failure of a non-exhausted chunk
+   leaves rows `queued` for redelivery; no partial state is visible.
 - Cancellation is observed at the checkpoint BEFORE the batch
   transaction starts; a committed batch cannot be interrupted
   mid-flight.
@@ -81,7 +81,7 @@ MUST, in the one chunk transaction:
    `rows_pending`/`rows_processing`). `done` means every input row
    reached a terminal row disposition — row-level business failures are
    error-queue data, not parent failures. A **cancelled chunk leaves its
-   unprocessed rows pending**, so the parent becomes `cancelled` (not
+   unprocessed rows queued**, so the parent becomes `cancelled` (not
    `done`) even when the parent never requested cancellation — an
    incomplete pass MUST NOT advance downstream as a success. Any chunk
    `failed` makes the parent `failed`.
@@ -110,13 +110,13 @@ MUST, in the one chunk transaction:
 
 ## Invariants
 
-- Partition claims pending+unchunked rows with
+- Partition claims queued+unchunked rows with
   `FOR UPDATE SKIP LOCKED` in row-`id` order and assigns them to
   `ceil(n/chunk_size)` deterministic chunks; every claimed row belongs
   to exactly one chunk (set-based, single statement in the postgres
   adapter). Rows staged concurrently mid-partition stay unchunked for
   a later pass — the same eventual behavior as per-chunk assignment.
-- A dead worker's chunk is re-claimed by the kernel; only `pending`
+- A dead worker's chunk is re-claimed by the kernel; only `queued`
   rows resume — `done`/`failed` rows are never re-processed.
 - `process_row` receives the caller's row `data` + `row_key`; engine
   handles status flips around it.

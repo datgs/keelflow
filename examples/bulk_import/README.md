@@ -145,7 +145,7 @@ a 250k-row import is just one node in a workflow.
 |---|---|
 | **`BulkJobHandler`** — subclass for chunked row processing; engine fans out to `bulk.chunk` workers + fans back in | `class ValidateRowsH(_ImportBulk)` `class ProcessRowsH(_ImportBulk)` |
 | **`process_row(ctx, row, tx)`** — per-row business logic; engine owns chunking, retries, error queue | `async def process_row(self, ctx, row, tx): … if not sku: raise ValueError("missing sku")` |
-| **Stage rows before `super().run()`** — hook in `_ImportBulk.run` writes `keelflow_row_status` inside `ctx.uow`, then engine partitions; `INSERT … SELECT` builds JSONB server-side | `await cur.execute("INSERT INTO keelflow_row_status … SELECT %s, 'row-'||row_no, 'pending', jsonb_build_object(…) FROM demo_import_raw"); return await super().run(ctx, payload)` |
+| **Stage rows before `super().run()`** — hook in `_ImportBulk.run` writes `keelflow_row_status` inside `ctx.uow`, then engine partitions; `INSERT … SELECT` builds JSONB server-side | `await cur.execute("INSERT INTO keelflow_row_status … SELECT %s, 'row-'||row_no, 'queued', jsonb_build_object(…) FROM demo_import_raw"); return await super().run(ctx, payload)` |
 | **Row `data` self-contained** — chunk workers' ctx has no parent payload, so each row carries cells+mapping+import_id | `{"cells":…,"mapping":…,"import_id":…}` |
 | **`BulkJobPayload` via `${{ steps.*.outputs }}`** — feed a human step's output (mapping) into the bulk step's payload | `"mapping": "${{ steps.map.outputs.mapping }}"` |
 | **`atomic` + `chunk_size`** — engine bulk knobs on the step input | `"atomic": "row", "chunk_size": 5000` |
@@ -164,7 +164,7 @@ class _ImportBulk(BulkJobHandler):
         # set-based INSERT…SELECT builds the JSONB server-side
         await cur.execute(
             "INSERT INTO keelflow_row_status (job_id,row_key,status,data)"
-            " SELECT %s, 'row-'||row_no, 'pending', jsonb_build_object(…)"
+            " SELECT %s, 'row-'||row_no, 'queued', jsonb_build_object(…)"
             " FROM demo_import_raw WHERE import_id=%s ORDER BY row_no")
         return await super().run(ctx, payload)
 

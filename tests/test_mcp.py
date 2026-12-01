@@ -43,7 +43,7 @@ async def test_call_tool_returns_json(db, monkeypatch):
     monkeypatch.setenv("KEELFLOW_DSN", DSN)
     await db.execute(
         "INSERT INTO keelflow_jobs (id, type, status, payload, context)"
-        " VALUES (gen_random_uuid(), 'x@v1', 'pending', '{}', '{}')"
+        " VALUES (gen_random_uuid(), 'x@v1', 'queued', '{}', '{}')"
     )
     app = make_server(DSN)
     res = await app.call_tool("metrics_snapshot", {})

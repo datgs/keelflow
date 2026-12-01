@@ -113,7 +113,7 @@ async def suppliers(request: Request):
         )).fetchall()
         open_tasks = await (await conn.execute(
             "SELECT COUNT(*) FROM keelflow_jobs"
-            " WHERE type LIKE 'human.%' AND status IN ('pending','claimed')"
+            " WHERE type LIKE 'human.%' AND status IN ('waiting','claimed')"
         )).fetchone()
     run_by_sup = {int(r["sup"]): r for r in runs}
     return i18n.render(templates, request, "suppliers.html", {
@@ -145,10 +145,10 @@ async def supplier(request: Request, sid: int):
         if latest:
             detail = await app.state.wf.get_run(conn, str(latest["id"]))
             blocked = [st for st in detail["steps"]
-                       if st["status"] in ("blocked", "claimed")
+                       if st["status"] in ("waiting", "claimed")
                        and st["type"].startswith("human.")]
             waiting = [st for st in detail["steps"]
-                       if st["status"] == "blocked"
+                       if st["status"] == "waiting"
                        and st["type"].startswith("wait.")]
             meta = {}
             for st in detail["steps"]:
@@ -225,7 +225,7 @@ async def send_bank_request(request: Request, sid: int):
             JOIN keelflow_workflow_runs r ON r.id = sr.run_id
             WHERE r.status='running'
               AND j.type = 'wait.bank_verify@v1'
-              AND j.status IN ('pending','claimed')
+              AND j.status IN ('waiting','claimed')
               AND (sr.job_id) IS NOT NULL
               AND j.payload->>'supplier_id' = %s
             ORDER BY j.created_at DESC LIMIT 1

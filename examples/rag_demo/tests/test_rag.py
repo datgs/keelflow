@@ -209,11 +209,13 @@ async def test_low_confidence_goes_to_human_review(env, db):
         job = await _wait(
             db,
             "SELECT id, due_at FROM keelflow_jobs"
-            " WHERE type='human.review@v1' AND status IN ('pending','claimed')",
+            " WHERE type='human.review@v1' AND status IN ('waiting','claimed')",
             (), lambda r: True, timeout=30)
         assert job is not None
         assert job[1] is not None          # due_in_seconds set
         # reviewer claims + approves
+        await env["human"].claim(
+            db, str(job[0]), Actor.user("u-ops"), roles=["reviewer"])
         await env["human"].complete(
             db, str(job[0]), Actor.user("u-ops"),
             {"decision": "approve", "by": "u-ops"}, roles=["reviewer"])

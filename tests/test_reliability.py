@@ -202,7 +202,7 @@ async def test_stale_dispatch_cannot_steal_reclaimed_claim(env):
 
     # claim1 abandoned pre-dispatch → row reset + token retired
     await env["db"].execute(
-        "UPDATE keelflow_jobs SET status='pending', claimed_by=NULL,"
+        "UPDATE keelflow_jobs SET status='queued', claimed_by=NULL,"
         " lease_until=NULL, execution_token=NULL WHERE id=%s",
         (ref.id,),
     )
@@ -247,7 +247,7 @@ async def test_repeated_crash_abandoned_claims_exhaust_to_dlq(env):
 
     # crash-abandon: claim1 never finishes — row reset, token retired
     await env["db"].execute(
-        "UPDATE keelflow_jobs SET status='pending', claimed_by=NULL,"
+        "UPDATE keelflow_jobs SET status='queued', claimed_by=NULL,"
         " lease_until=NULL, execution_token=NULL WHERE id=%s",
         (ref.id,),
     )
@@ -608,10 +608,10 @@ async def test_pending_due_tracks_claimable_backlog(env):
     await env["db"].execute(
         "INSERT INTO keelflow_jobs"
         " (id,type,status,payload,context,run_at,dispatch_queued)"
-        " VALUES (%s,'rel.ok@v1','pending','{}','{}',now(),false)",
+        " VALUES (%s,'rel.ok@v1','queued','{}','{}',now(),false)",
         (machine_id,))
     await env["db"].execute(
-        "UPDATE keelflow_jobs SET status='pending', dispatch_queued=true"
+        "UPDATE keelflow_jobs SET status='queued', dispatch_queued=true"
         " WHERE id=%s", (due_id.id,))
     sess = await env["storage"].connect()
     try:

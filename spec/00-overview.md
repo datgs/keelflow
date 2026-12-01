@@ -28,9 +28,12 @@ the conformance checklist in `07-conformance.md`.
    as long as the kernel satisfies the durable intent invariant and the
    job state machine in `02-job-lifecycle.md`.
 
-4. **Strict state enums.** `pending → claimed → running → done|failed|
-   cancelled|blocked`. Business state lives in payload/result — never
-   in new engine statuses.
+4. **Strict state enums.** Every `(entity, status)` pair carries
+   exactly one meaning — `queued`/`waiting` for pre-active states
+   (self-progressing or not), `claimed`/`running` for active states,
+   `done | failed | cancelled | stalled` terminal (`01-schema.md` for
+   the normative per-entity tables). Business state lives in
+   payload/result — never in new engine statuses.
 
 5. **Actor model everywhere.** Every mutating call carries a `JobContext`
    (see `06-context.md`) resolved from the caller — no ambient/global

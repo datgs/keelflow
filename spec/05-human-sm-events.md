@@ -6,35 +6,78 @@
 
 - `assignee` = `user:<id>` or `role:<name>`; unassigned rows are
   visible to anyone (per `my_tasks` filter).
-- `my_tasks(conn, actor, roles)` → open tasks for actor + roles.
+- `my_tasks(conn, actor, roles)` → open tasks for actor + roles —
+  statuses `waiting|claimed` plus the per-task `cancel_requested`
+  flag so applications can display pending cancellations.
   Tasks claimed by the actor are always included, even when the
   assignee is a role the actor lacks (a claimer must see what they
   claimed in order to complete it).
-- `claim(conn, job_id, actor, roles)` — first claim wins (`FOR
-  UPDATE` + null check); second claimant gets `PermissionError`.
-  Claimed-by recorded as `user:<id>` in `claimed_by`. The assignee is
-  enforced: `user:<id>` tasks only claimable by that user; `role:<name>`
-  tasks only by an actor holding that role (via `roles`); unassigned
-  tasks by anyone.
-- `complete(conn, job_id, actor, result, roles)` — only claimant (or
-  unclaimed) may complete; the task assignee is always enforced, so
-  `role:<name>` requires a matching trusted role even when unclaimed.
-  Only `pending`/`claimed` tasks may be completed. Sets `done` + `result`, then unblocks the
-  owning step via `on_job_finished`, **inside the caller's TX**.
+- `claim(conn, job_id, actor, roles)` — accepts `waiting` → `claimed`;
+  first claim wins (`FOR UPDATE` + null check); second claimant gets
+  `PermissionError`. Re-claiming a task you already own is an
+  idempotent no-op (the one-click client pattern re-claims inside the
+  Complete action). Claimed-by recorded as `user:<id>` in
+  `claimed_by`. The assignee is enforced: `user:<id>` tasks only
+  claimable by that user; `role:<name>` tasks only by an actor holding
+  that role (via `roles`); unassigned tasks by anyone.
+- `complete(conn, job_id, actor, result, roles)` — accepts ONLY
+  `claimed` **by the completing user** (`claimed_by == user:<id>`).
+  Completing a task nobody claimed (`waiting`) raises even when the
+  actor is the correct assignee — this is deliberate: ownership is
+  only ever established by a claim action, `claimed_by` is the audit
+  record of who did the work, and first-claim-wins is the contention
+  gate. The task assignee is always enforced. `complete` never checks
+  `cancel_requested`: once claimed, completion wins unconditionally
+  (see `02-job-lifecycle.md` — the human work happened in the real
+  world). Sets `done` + `result`, then unblocks the owning step via
+  `on_job_finished`, **inside the caller's TX**.
 - `complete_and_transition(conn, job_id, actor, decision, ctx, roles)` — for
   SM-created tasks whose payload carries `sm_actions`; completes the
   task AND applies the mapped SM action in one TX (a rejected decision
-  can't leave the task done while the entity stays put).
+  can't leave the task done while the entity stays put). Same strict
+  acceptance rule as `complete` — `claimed` by that owner only.
+- **Client interaction contract**: the engine contract is strict and
+  uniform, but the client MAY perform the claim as part of the same
+  user-facing Complete action (one click → claim + complete, as the
+  invoice_flow demo does in its decision handler). Host applications
+  must not build awkward two-step UIs out of a misreading of the
+  strict contract. Transaction guidance: each verb is independently
+  atomic in its caller UoW; one-click completion SHOULD run
+  claim + complete in the same caller UoW (no parallelism benefit in
+  splitting, and a crash between separate commits leaves a committed
+  intermediate claim); multi-interaction claim-at-open /
+  complete-at-submit flows are a sanctioned use of separate commits —
+  `complete` re-locks and re-validates, so any interleaving (reassign,
+  release, cancel) surfaces as a loud, correct failure.
 - `decision: "reject"` in a workflow-step result makes the run
   `terminal_outcome=rejected` (business rejection, `03-workflow.md`).
 - `release(conn, job_id, actor)` — claim owner returns a claimed task
-  to `pending`/`claimed_by=NULL` (e.g. the claimer went away).
+  to `waiting`/`claimed_by=NULL` (e.g. the claimer went away).
+  Loss-of-ownership boundary: when `cancel_requested` is set, the
+  task terminalizes `cancelled` (advancing the owning step in the
+  same TX) instead of returning to the pool.
+- `release_as_admin(conn, job_id, ctx)` / `reassign(conn, job_id, ctx,
+  assignee)` — operator intervention primitive for manual single-task
+  actions. Requires the `human.release` permission: `require` first,
+  then scope resolution — `:all` unrestricted; `:own` requires a
+  direct ownership link (`claimed_by` or `assignee` equals
+  `user:<actor.id>`; role-assignees never satisfy `own`). Admin
+  release moves the task back to `waiting` with `claimed_by` cleared.
+  Reassign moves it back to `waiting` with the NEW assignee
+  (`user:` or `role:`) and `claimed_by` cleared — direct ownership
+  transfer is rejected because ownership only ever comes from a claim
+  action. Both are loss-of-ownership boundaries: a set
+  `cancel_requested` terminalizes `cancelled` (advancing the owning
+  step in the same TX) instead.
 - `due_at`: `ui.due_in_seconds` on the task spec sets an SLA deadline
   at insert; `escalate_overdue` treats any task past `due_at` as
   overdue regardless of `older_than_days`.
 - Escalation: `escalate_overdue(conn, older_than_days, to_role)`
-  reassigns stale open tasks to `role:<to_role>` — `due_at`-overdue
-  tasks, or tasks older than `older_than_days` when `due_at` is unset.
+  reassigns stale open tasks (`waiting|claimed`) to `role:<to_role>` —
+  `due_at`-overdue tasks, or tasks older than `older_than_days` when
+  `due_at` is unset. Loss-of-ownership boundary: tasks carrying
+  `cancel_requested` terminalize `cancelled` (each advancing its
+  owning step in the same TX) instead of being reassigned.
 
 ## Entity state machine
 

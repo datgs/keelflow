@@ -216,13 +216,17 @@ class JobService:
     async def cancel(self, job_id: str, ctx: JobContext) -> bool:
         """Request cooperative cancellation of a live job.
 
-        Requires the `job.cancel` permission. Pending jobs are
-        terminalized `cancelled` immediately (the worker's terminal
-        skip advances any owning workflow step on delivery). Claimed or
-        running jobs only get `cancel_requested=true` and keep their
-        status: default jobs drain; job types with
-        `cooperative_cancel=True` can stop at a checkpoint. Terminal
-        jobs and repeated requests are idempotent no-ops.
+        Requires the `job.cancel` permission. Cancellation follows
+        ownership boundaries: unowned jobs terminalize `cancelled`
+        immediately — machine jobs in `queued` (pre-start), human
+        tasks in `waiting` (unclaimed), wait jobs in `waiting` (never
+        owned: no claim path exists). Owned jobs (`claimed`/`running`)
+        only get `cancel_requested=true` and keep their status:
+        machine jobs drain or stop at a cooperative checkpoint; human
+        tasks honor the flag at every loss-of-ownership boundary
+        (release, escalation, admin release, reassign — never at
+        completion, which always wins once claimed). Terminal jobs and
+        repeated requests are idempotent no-ops.
 
         The request cascades to non-terminal children (e.g. bulk
         chunks), which follow the same rule. For `bulk.chunk@v1` the
@@ -246,11 +250,12 @@ class JobService:
                     await self._storage.job_cancel_request_descendants(
                         uow, job_id)
                 # Only a job that actually terminalized here
-                # (pending→cancelled) may advance its owning step —
-                # flagged-but-live jobs must not. Non-kernel lifecycles
-                # (wait.*, human.*) have no dispatch delivery to do this
-                # later; for machine jobs the worker's terminal skip
-                # performs the same idempotent write.
+                # (unowned: queued/waiting → cancelled) may advance its
+                # owning step — flagged-but-live jobs must not.
+                # Non-kernel lifecycles (wait.*, human.*) have no
+                # dispatch delivery to do this later; for machine jobs
+                # the worker's terminal skip performs the same
+                # idempotent write.
                 if landed == "cancelled":
                     step = await self._storage.step_run_by_job(
                         uow, job_id)
@@ -302,7 +307,10 @@ class JobService:
             if not spec.is_external_wait:
                 raise ValueError(
                     f"job {job_id} is {row['type']}, not a wait.* type")
-            if row["status"] not in ("pending", "claimed"):
+            # `waiting` ONLY: no claim path exists for wait jobs, so
+            # `claimed` can only arise from corruption — accepting it
+            # would silently bless a state that must surface loudly.
+            if row["status"] != "waiting":
                 raise ValueError(
                     f"wait {job_id} is not open (status={row['status']})")
             await self._storage.job_signal_wait(

@@ -8,6 +8,8 @@ Implements the same `keelflow_jobs` single-record model as
 - Claim is `UPDATE … WHERE id IN (SELECT …) RETURNING` — atomic under
   SQLite's database-level write serialization (no SKIP LOCKED needed;
   concurrent claimers contend on the write lock instead of skipping).
+  Claimable means `status='queued'` — same engine vocabulary as the
+  Postgres backend.
 - Leases are `run_at`-style REAL epoch seconds (no timestamptz).
 - Wakeup is an in-process asyncio.Event pub/sub — SQLite has no
   LISTEN/NOTIFY; polling remains the correctness fallback.
@@ -33,10 +35,10 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS keelflow_jobs (
     id              TEXT PRIMARY KEY,
     type            TEXT NOT NULL,
-    status          TEXT NOT NULL DEFAULT 'pending'
-                    CHECK (status IN ('pending','claimed','running',
-                                      'done','failed','cancelled',
-                                      'blocked')),
+    status          TEXT NOT NULL DEFAULT 'queued'
+                    CHECK (status IN ('queued','waiting','claimed',
+                                      'running','done','failed',
+                                      'cancelled','stalled')),
     payload         TEXT NOT NULL DEFAULT '{}',
     context         TEXT NOT NULL DEFAULT '{}',
     attempts        INTEGER NOT NULL DEFAULT 0,
@@ -52,11 +54,11 @@ CREATE TABLE IF NOT EXISTS keelflow_jobs (
 );
 CREATE INDEX IF NOT EXISTS ix_jobs_native_claim
     ON keelflow_jobs (run_at, id)
-    WHERE status = 'pending' AND dispatch_queued = 1;
+    WHERE status = 'queued' AND dispatch_queued = 1;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_jobs_unique_key
     ON keelflow_jobs (type, unique_key)
     WHERE unique_key IS NOT NULL
-      AND status IN ('pending','claimed','running','blocked');
+      AND status IN ('queued','waiting','claimed','running');
 CREATE TABLE IF NOT EXISTS keelflow_step_runs (
     id     TEXT PRIMARY KEY,
     run_id TEXT,
@@ -94,16 +96,16 @@ class SQLiteKernel:
         cur = await cursor.execute(
             """
             UPDATE keelflow_jobs AS j
-               SET status='pending', claimed_by=NULL, lease_until=NULL,
+               SET status='queued', claimed_by=NULL, lease_until=NULL,
                    run_at=?, dispatch_queued=1,
                    unique_key=COALESCE(j.unique_key, ?),
                    updated_at=?
-             WHERE j.id=? AND j.status IN ('pending','claimed','running')
+             WHERE j.id=? AND j.status IN ('queued','claimed','running')
                AND (? IS NULL OR NOT EXISTS (
                    SELECT 1 FROM keelflow_jobs x
                     WHERE x.type=j.type AND x.unique_key=? AND x.id<>j.id
-                      AND x.status IN ('pending','claimed','running',
-                                       'blocked')))
+                      AND x.status IN ('queued','waiting','claimed',
+                                       'running')))
             """,
             (run_at, spec.unique_key, time.time(), job_id,
              spec.unique_key, spec.unique_key),
@@ -114,7 +116,7 @@ class SQLiteKernel:
                 UPDATE keelflow_jobs
                    SET status='cancelled', updated_at=?,
                        error='dedup: unique_key already active'
-                 WHERE id=? AND status='pending' AND dispatch_queued=1
+                 WHERE id=? AND status='queued' AND dispatch_queued=1
                 """,
                 (time.time(), job_id),
             )
@@ -199,7 +201,7 @@ class SQLiteWorker(NativeWorker):
                    attempts = attempts + 1, updated_at=?
              WHERE id IN (
                 SELECT id FROM keelflow_jobs
-                 WHERE status='pending' AND run_at<=? AND dispatch_queued=1
+                 WHERE status='queued' AND run_at<=? AND dispatch_queued=1
                  ORDER BY run_at, id LIMIT ?)
             RETURNING id
             """,
@@ -246,7 +248,7 @@ class SQLiteWorker(NativeWorker):
         cur = await self._conn.execute(
             """
             UPDATE keelflow_jobs
-               SET status='pending', claimed_by=NULL, lease_until=NULL,
+               SET status='queued', claimed_by=NULL, lease_until=NULL,
                    updated_at=?
              WHERE status IN ('claimed','running')
                AND lease_until < ?
@@ -268,7 +270,7 @@ class SQLiteWorker(NativeWorker):
         cur = await conn.execute(
             """
             UPDATE keelflow_jobs
-               SET status='pending', claimed_by=NULL, lease_until=NULL,
+               SET status='queued', claimed_by=NULL, lease_until=NULL,
                    updated_at=?
              WHERE status IN ('claimed','running')
                AND lease_until < ?

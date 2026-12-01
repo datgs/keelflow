@@ -85,12 +85,18 @@ class HumanTaskService:
             if row is None:
                 raise KeyError(f"job {job_id} not found")
             _check_human_job(row["type"])
-            if row["status"] != "pending" and row["status"] != "claimed":
-                raise ValueError(f"task is not open (status={row['status']})")
             who = f"user:{actor.id}"
+            # Accept `waiting` (first claim wins) — and `claimed` as an
+            # idempotent no-op when the actor already owns the task: the
+            # one-click client pattern re-claims inside the Complete
+            # action without knowing whether it already holds the claim.
+            if row["status"] not in ("waiting", "claimed"):
+                raise ValueError(f"task is not open (status={row['status']})")
             if row["claimed_by"] and row["claimed_by"] != who:
                 raise PermissionError(
                     f"task already claimed by {row['claimed_by']}")
+            if row["status"] == "claimed" and row["claimed_by"] == who:
+                return  # already owned by this actor — idempotent re-claim
             _check_assignee(row["assignee"], actor, roles)
             await storage.task_update(
                 nuow, job_id, status="claimed", claimed_by=who)
@@ -102,6 +108,15 @@ class HumanTaskService:
     ) -> None:
         """Complete a workflow-step human task; unblocks the owning run.
 
+        Strict ownership contract: the task must be `claimed` BY THIS
+        actor. Completing an unclaimed (`waiting`) task raises even
+        when the actor is the correct assignee — ownership is only
+        ever established by a claim action (first-claim-wins is the
+        contention gate, and `claimed_by` is the audit record of who
+        did the work). `cancel_requested` is never checked here: once
+        claimed, completion wins unconditionally — the human work
+        happened in the real world.
+
         The job update and the run advance commit together in the
         caller's unit of work.
         """
@@ -111,7 +126,7 @@ class HumanTaskService:
             if row is None:
                 raise KeyError(f"job {job_id} not found")
             _check_human_job(row["type"])
-            if row["status"] not in ("pending", "claimed"):
+            if row["status"] not in ("waiting", "claimed"):
                 raise ValueError(f"task is not open (status={row['status']})")
             who = f"user:{actor.id}"
             if row["claimed_by"] and row["claimed_by"] != who:
@@ -119,6 +134,10 @@ class HumanTaskService:
                     f"task claimed by {row['claimed_by']}, cannot complete as {who}"
                 )
             _check_assignee(row["assignee"], actor, roles or [])
+            if row["status"] != "claimed":
+                raise ValueError(
+                    f"task is not claimed (status={row['status']}) — "
+                    "claim it first; completion requires claimed-by-owner")
             await storage.task_update(
                 nuow, job_id, status="done", result=result or {})
             # link back to the workflow step, if any — inside the UoW so
@@ -157,7 +176,7 @@ class HumanTaskService:
             if row is None:
                 raise KeyError(f"job {job_id} not found")
             _check_human_job(row["type"])
-            if row["status"] not in ("pending", "claimed"):
+            if row["status"] not in ("waiting", "claimed"):
                 raise ValueError(f"task is not open (status={row['status']})")
             who = f"user:{actor.id}"
             if row["claimed_by"] and row["claimed_by"] != who:
@@ -165,6 +184,10 @@ class HumanTaskService:
                     f"task claimed by {row['claimed_by']}, cannot complete as {who}"
                 )
             _check_assignee(row["assignee"], actor, roles or [])
+            if row["status"] != "claimed":
+                raise ValueError(
+                    f"task is not claimed (status={row['status']}) — "
+                    "claim it first; completion requires claimed-by-owner")
             payload = row["payload"]
             if isinstance(payload, str):
                 payload = json.loads(payload)
@@ -191,11 +214,15 @@ class HumanTaskService:
         self, uow, job_id: str, actor: Actor,
         roles: list[str] | None = None,
     ) -> None:
-        """Release a claimed task back to pending (claimer went away).
+        """Release a claimed task back to `waiting` (claimer went away).
 
-        Only the current claimer may release their own claim; admins
-        should use escalate_overdue. Raises PermissionError on a
-        claim-owner mismatch.
+        Only the current claimer may release their own claim; operator
+        intervention uses `release_as_admin`/`reassign`. Raises
+        PermissionError on a claim-owner mismatch.
+
+        Loss-of-ownership boundary: when `cancel_requested` is set the
+        task terminalizes `cancelled` (advancing its owning step in the
+        same UoW) instead of returning to the pool.
         """
         storage = self._store()
         async with nested_scope(uow) as nuow:
@@ -210,12 +237,108 @@ class HumanTaskService:
                 raise PermissionError(
                     f"task claimed by {row['claimed_by']}, cannot release as {who}"
                 )
+            await self._lose_ownership(nuow, storage, row)
+
+    async def release_as_admin(self, uow, job_id: str, ctx) -> None:
+        """Operator intervention: force-release a task back to `waiting`.
+
+        Requires `human.release` — bare/`:all` unrestricted, `:own`
+        only with a direct ownership link (claimer, or personally
+        assigned user). Loss-of-ownership boundary: a set
+        `cancel_requested` terminalizes `cancelled` instead.
+        """
+        await self._admin_intervene(uow, job_id, ctx, new_assignee=None)
+
+    async def reassign(
+        self, uow, job_id: str, ctx, *, assignee: str
+    ) -> None:
+        """Operator intervention: re-point an open task at a new assignee.
+
+        The task returns to `waiting` with `claimed_by` cleared — the
+        new assignee must claim it like any pooled task. Direct
+        ownership transfer is deliberately impossible: ownership only
+        ever comes from a claim action. Permission and cancel-flag
+        handling as in `release_as_admin`.
+        """
+        if not assignee.startswith(("user:", "role:")):
+            raise ValueError(
+                f"assignee must be user:<id> or role:<name>, got {assignee!r}")
+        await self._admin_intervene(uow, job_id, ctx, new_assignee=assignee)
+
+    async def _admin_intervene(
+        self, uow, job_id: str, ctx, *, new_assignee: str | None
+    ) -> None:
+        from .permissions import DefaultPermissionService, _effective_actor
+
+        perms = DefaultPermissionService()
+        perms.require(ctx, "human.release")
+        storage = self._store()
+        async with nested_scope(uow) as nuow:
+            row = await storage.job_lock(nuow, job_id)
+            if row is None:
+                raise KeyError(f"job {job_id} not found")
+            _check_human_job(row["type"])
+            if row["status"] not in ("waiting", "claimed"):
+                raise ValueError(f"task is not open (status={row['status']})")
+            scope = perms.scope_filter(ctx, "human.release")
+            if scope.scope == "own":
+                actor = _effective_actor(ctx.actor)
+                who = f"user:{actor.id}"
+                if row["claimed_by"] != who and row["assignee"] != who:
+                    raise PermissionError(
+                        f"human.release:own requires a direct ownership link;"
+                        f" actor {who} neither claims nor is personally"
+                        f" assigned task {job_id}")
+            await self._lose_ownership(
+                nuow, storage, row, new_assignee=new_assignee)
+
+    async def _lose_ownership(
+        self, nuow, storage, row, *, new_assignee: str | None = None
+    ) -> str:
+        """Loss-of-ownership boundary, shared by release/escalate/admin.
+
+        The cancel flag wins over returning to the pool: when set, the
+        job terminalizes `cancelled` and its owning step advances in
+        the same transaction. Otherwise the task returns to `waiting`
+        with `claimed_by` cleared (and optionally a new assignee).
+        """
+        job_id = str(row["id"])
+        if row["cancel_requested"]:
             await storage.task_update(
-                nuow, job_id, status="pending", clear_claim=True)
+                nuow, job_id, status="cancelled", clear_claim=True)
+            step = await storage.step_run_by_job(nuow, job_id)
+            if step and self._kernel is not None:
+                await on_job_finished(
+                    nuow, storage, self._kernel, self._registry, job_id,
+                    step, JobStatus.CANCELLED, {},
+                )
+            return "cancelled"
+        await storage.task_update(
+            nuow, job_id, status="waiting", clear_claim=True,
+            assignee=new_assignee)
+        return "waiting"
 
     async def escalate_overdue(
         self, uow, *, older_than_days: int, to_role: str
     ) -> int:
-        """Requeue pending human tasks older than N days to a manager role."""
-        return await self._store().tasks_escalate_overdue(
-            uow, older_than_days, to_role)
+        """Reassign overdue open human tasks to a manager role.
+
+        Unflagged tasks move to `waiting` under `role:<to_role>`.
+        Tasks carrying `cancel_requested` hit the loss-of-ownership
+        boundary instead: they terminalize `cancelled` and advance
+        their owning step in the same transaction. Returns the number
+        of affected tasks (reassigned + cancelled).
+        """
+        storage = self._store()
+        async with nested_scope(uow) as nuow:
+            rows = await storage.tasks_overdue_open(nuow, older_than_days)
+            if not rows:
+                return 0
+            reassigned = await storage.tasks_escalate_overdue(
+                nuow, older_than_days, to_role)
+            cancelled = 0
+            for row in rows:
+                if row["cancel_requested"]:
+                    await self._lose_ownership(nuow, storage, row)
+                    cancelled += 1
+            return reassigned + cancelled

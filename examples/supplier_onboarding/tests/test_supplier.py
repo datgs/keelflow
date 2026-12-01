@@ -133,7 +133,7 @@ async def _resolve_bank_wait(db, env, sid):
             "SELECT j.id FROM keelflow_jobs j"
             " JOIN keelflow_step_runs sr ON sr.job_id = j.id"
             " WHERE j.type='wait.bank_verify@v1'"
-            "   AND j.status IN ('pending','claimed')"
+            "   AND j.status IN ('waiting','claimed')"
             "   AND j.payload->>'supplier_id' = %s", (str(sid),)
         )).fetchone()
         if job:
@@ -152,12 +152,15 @@ async def _resolve_bank_wait(db, env, sid):
 async def _blocked_human_tasks(db, run_id):
     return await (await db.execute(
         "SELECT step_id, job_id FROM keelflow_step_runs"
-        " WHERE run_id=%s AND status='blocked'", (run_id,))).fetchall()
+        " WHERE run_id=%s AND status='waiting'", (run_id,))).fetchall()
 
 
 async def _complete_humans(db, env, run_id, decision="approve"):
     async with (await _conn(autocommit=False)) as c:
         for row in await _blocked_human_tasks(db, run_id):
+            await env["human"].claim(
+                c, str(row["job_id"]), ACTOR,
+                roles=["compliance", "finance"])
             await env["human"].complete(
                 c, str(row["job_id"]), ACTOR, {"decision": decision},
                 roles=["compliance", "finance"])
@@ -177,12 +180,12 @@ async def test_parallel_checks_and_conditional_hitl(env, db):
             ref = await env["wf"].start(
                 "sup.onboard@v1", {"supplier_id": sid}, _ctx(), cur)
 
-        # machine checks finish; bank parks 'blocked' — no worker
+        # machine checks finish; bank parks 'waiting' — no worker
         # owns it until the app-owned provider callback signals it
         for s in ("sanction", "media", "credit"):
             await _wait_step(db, ref.id, s, "done")
-        await _wait_step(db, ref.id, "bank", "blocked")
-        await _wait_step(db, ref.id, "risk_score", "pending")
+        await _wait_step(db, ref.id, "bank", "waiting")
+        await _wait_step(db, ref.id, "risk_score", "queued")
         await _resolve_bank_wait(db, env, sid)
         await _wait_step(db, ref.id, "bank", "done")
         await _wait_step(db, ref.id, "risk_score", "done")
@@ -200,9 +203,9 @@ async def test_parallel_checks_and_conditional_hitl(env, db):
         # conditional branches: exactly the right human steps are blocked,
         # the rest skipped — whatever the risk
         expect = {
-            "comp_review": "blocked" if risk != "low" else "skipped",
-            "credit_signoff": "blocked" if risk == "high" else "skipped",
-            "bank_conf": "blocked" if risk == "low" else "skipped",
+            "comp_review": "waiting" if risk != "low" else "skipped",
+            "credit_signoff": "waiting" if risk == "high" else "skipped",
+            "bank_conf": "waiting" if risk == "low" else "skipped",
         }
         for step, want in expect.items():
             await _wait_step(db, ref.id, step, want)
@@ -246,7 +249,7 @@ async def test_technical_failure_and_resume(env, db):
             "SELECT status FROM keelflow_step_runs"
             " WHERE run_id=%s AND step_id='risk_score'", (ref.id,))
         ).fetchone()
-        assert risk["status"] in ("pending",)
+        assert risk["status"] in ("queued",)
 
         await db.execute(
             "UPDATE demo_suppliers SET fail_sanction=false WHERE id=%s", (sid,))

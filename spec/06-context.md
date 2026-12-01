@@ -38,6 +38,26 @@ Rules:
 `perm:all` — unrestricted · `perm:own` — own rows only ·
 `perm:<scope>` — arbitrary named scopes; host app maps scope→filter.
 
+**Named scopes are NOT valid for single-object mutating actions** —
+this is an engine-wide rule, not a per-action accident. `require()`
+only passes `*`, the bare permission, `perm:all`, or `perm:own`; a
+grant like `human.release:teamlead` fails the gate outright, and the
+same holds for `job.cancel`/`job.signal`. Named scopes exist only as a
+read/list-filtering concept (`scope_filter` applied to queries). The
+delegation path is permission ISSUANCE, not scope widening: the host
+application owns what goes into `ctx.permissions` when building the
+context — a host that wants role/team-based administration ("finance
+teamleads may release their team's tasks") resolves that policy in its
+own issuance layer and mints `human.release` or `human.release:all`
+into the context of qualifying actors. The engine never needs to know
+the named scope exists.
+
+Engine-required permissions, pre-registered by the reference registry:
+`job.cancel` (cancellation), `job.signal` (wait resolution),
+`human.release` (admin release/reassign intervention into other
+people's claims — deliberately distinct from completion, which is
+owner-scoped behavior).
+
 ## Audit actor
 
 `keelflow_audit.actor` stores `{type, id, via?}` — a `via` chain

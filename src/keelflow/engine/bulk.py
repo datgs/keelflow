@@ -10,21 +10,21 @@ Flow:
 
 1. App registers a job type whose handler subclasses `BulkJobHandler` and
    implements `process_row`. Rows are staged into `keelflow_row_status`
-   (`job_id` = the parent job's id, `status='pending'`) before enqueueing.
-2. The parent job's `run` partitions pending rows into `keelflow_chunks`
+   (`job_id` = the parent job's id, `status='queued'`) before enqueueing.
+2. The parent job's `run` partitions queued rows into `keelflow_chunks`
    (idempotent — rows already having a `chunk_id` are skipped), inserts one
    `keelflow_jobs` + kernel job per chunk, and marks the parent `running`
    until fan-in. All inside one transaction.
 3. `ChunkJobHandler` (registered under `bulk.chunk@v1`) processes its
-   chunk's pending/processing rows via the parent handler's `process_row`.
+   chunk's queued/running rows via the parent handler's `process_row`.
    `atomic='chunk'` (default): the whole chunk is one transaction.
    `atomic='row'`: one transaction per row.
 4. Fan-in: when the last chunk settles, the parent `keelflow_jobs` row
    flips to `done` or `failed` with a result summary.
 
 Kill-resume: a dead worker's chunk job is re-queued by the kernel; on retry
-the chunk handler resets `processing` rows back to `pending` and continues
-— under `atomic='row'`, committed rows stay done, so only pending rows
+the chunk handler resets `running` rows back to `queued` and continues
+— under `atomic='row'`, committed rows stay done, so only queued rows
 resume (must-prove #1).
 """
 from __future__ import annotations
@@ -88,7 +88,7 @@ class ChunkPayload(BaseModel):
 class BulkJobHandler(JobHandler):
     """App's bulk/import handler. Override `process_row` or `process_batch`.
 
-    `run` partitions this job's pending `row_status` rows into chunks and
+    `run` partitions this job's queued `row_status` rows into chunks and
     enqueues one `bulk.chunk@v1` job per chunk. The parent stays `running`
     until the last chunk settles (fan-in).
 
@@ -126,7 +126,7 @@ class BulkJobHandler(JobHandler):
         return await storage.job_type_of(uow, job_id)
 
     async def run(self, ctx: JobContext, payload: BaseModel) -> JobResult:
-        """Partition pending rows into chunks + enqueue chunk jobs.
+        """Partition queued rows into chunks + enqueue chunk jobs.
 
         Runs on ctx.uow — the handler's own dispatch unit of work — so
         rows staged by a subclass's `run` (or pre-staged by the caller)
@@ -156,7 +156,7 @@ class BulkJobHandler(JobHandler):
         n_chunks = -(-n_pending // size)
         chunk_ids = [uuid.uuid4() for _ in range(n_chunks)]
 
-        # Set-based partition — claims the pending, unchunked rows,
+        # Set-based partition — claims the queued, unchunked rows,
         # numbers them in id order, inserts the pre-generated chunks,
         # and stamps each claimed row with its chunk id.
         n_rows, n_chunks_created = await storage.bulk_partition(
@@ -166,12 +166,12 @@ class BulkJobHandler(JobHandler):
                 f"partition inserted {n_chunks_created} chunks,"
                 f" expected {n_chunks}")
         # Rows claimed but not mapped (ci beyond the chunk list — can
-        # only happen if pending rows appeared between the count and
+        # only happen if queued rows appeared between the count and
         # this statement) remain unchunked; flag loudly rather than
         # silently dropping them from this pass.
         if n_rows != n_pending:
             log.warning(
-                "bulk %s: claimed %d rows but %d were pending at count"
+                "bulk %s: claimed %d rows but %d were queued at count"
                 " — %d rows stay unchunked for a later pass",
                 job_id, n_rows, n_pending, n_pending - n_rows)
 
@@ -235,7 +235,7 @@ class ChunkJobHandler(JobHandler):
         session = await storage.connect()
         processed = failed_rows = 0
         try:
-            # claim the chunk; reset rows stranded in 'processing' by a dead
+            # claim the chunk; reset rows stranded in 'running' by a dead
             # worker (row-atomic resume).
             async with session.begin() as uow:
                 await storage.chunk_claim(
@@ -415,7 +415,7 @@ class ChunkJobHandler(JobHandler):
         try:
             async with nested_scope(uow) as nuow:
                 for row in rows:
-                    await storage.rows_mark(nuow, [row["id"]], "processing")
+                    await storage.rows_mark(nuow, [row["id"]], "running")
                     try:
                         await handler.process_row(ctx, row, nuow)
                     except Exception as exc:
@@ -435,7 +435,7 @@ class ChunkJobHandler(JobHandler):
         storage = (ctx.execution._storage if ctx.execution._storage is not None
                    else _storage_or_default())
         async with nested_scope(uow) as nuow:
-            await storage.rows_mark(nuow, [row["id"]], "processing")
+            await storage.rows_mark(nuow, [row["id"]], "running")
             try:
                 await handler.process_row(ctx, row, nuow)
             except Exception as exc:  # noqa: BLE001 - row-level error queue entry
@@ -462,7 +462,9 @@ class ChunkJobHandler(JobHandler):
                     else nested_scope(scope))
         async with boundary as uow:
             counts = await storage.chunk_counts(uow, parent_job_id)
-            if counts.get("pending") or counts.get("claimed") or counts.get("running"):
+            # chunks never hold `claimed` — claiming flips straight to
+            # running — so only queued/running mean still in flight
+            if counts.get("queued") or counts.get("running"):
                 return  # still in flight
 
             # Two chunks can settle near-simultaneously; serialize on the
@@ -474,7 +476,7 @@ class ChunkJobHandler(JobHandler):
             if pj["cancel_requested"]:
                 final = "cancelled"
             elif counts.get("cancelled"):
-                # A cancelled chunk leaves its unprocessed rows pending —
+                # A cancelled chunk leaves its unprocessed rows queued —
                 # the pass did not complete. Parent is non-success so a
                 # workflow step does not advance as a success.
                 final = "cancelled"
@@ -490,9 +492,9 @@ class ChunkJobHandler(JobHandler):
                 "rows_done": rows.get("done", 0),
                 "rows_failed": rows.get("failed", 0),
                 # unprocessed input rows (cancelled chunk leaves them
-                # pending) — non-zero means the pass did not complete
-                "rows_pending": rows.get("pending", 0),
-                "rows_processing": rows.get("processing", 0),
+                # queued) — non-zero means the pass did not complete
+                "rows_pending": rows.get("queued", 0),
+                "rows_processing": rows.get("running", 0),
             }
 
             # Retention for 'done' staging rows — same UoW as the parent's
@@ -580,8 +582,8 @@ async def progress(uow, storage, job_id) -> dict[str, Any]:
         total = sum(rows.values())
         done = rows.get("done", 0)
         failed = rows.get("failed", 0)
-        pending = rows.get("pending", 0)
-        processing = rows.get("processing", 0)
+        pending = rows.get("queued", 0)
+        processing = rows.get("running", 0)
     settled = done + failed
     elapsed = (job["updated_at"] - job["created_at"]).total_seconds()
     rate = settled / elapsed if elapsed > 0 and settled else 0.0
@@ -626,7 +628,7 @@ def register(registry, dsn: str | None = None,
             retry=retry or RetryPolicy(max_attempts=3),
             # Chunks checkpoint between rows so a cancelled import
             # stops promptly at a row boundary; uncommitted row work
-            # rolls back and remains 'pending' for a future resume.
+            # rolls back and remains 'queued' for a future resume.
             cooperative_cancel=True,
         )
     )

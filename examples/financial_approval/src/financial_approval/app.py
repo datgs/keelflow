@@ -120,7 +120,7 @@ async def requests(request: Request):
         )).fetchall()
         open_tasks = await (await conn.execute(
             "SELECT COUNT(*) AS n FROM keelflow_jobs"
-            " WHERE type LIKE 'human.%' AND status IN ('pending','claimed')"
+            " WHERE type LIKE 'human.%' AND status IN ('waiting','claimed')"
         )).fetchone()
     return _render(request, "requests.html", {
         "requests": rows, "runs": {int(r["rid"]): r for r in runs},
@@ -153,10 +153,10 @@ async def request_detail(request: Request, rid: int):
         if latest:
             detail = await app.state.wf.get_run(conn, str(latest["id"]))
             blocked = [s for s in detail["steps"]
-                       if s["status"] in ("blocked", "claimed")
+                       if s["status"] in ("waiting", "claimed")
                        and s["type"].startswith("human.")]
             waiting = [s for s in detail["steps"]
-                       if s["status"] == "blocked"
+                       if s["status"] == "waiting"
                        and s["type"].startswith("wait.")]
             open_waits = {s["type"] for s in waiting}
             meta = {}
@@ -228,7 +228,7 @@ async def cancel_run(request: Request, rid: int, run_id: str):
             "SELECT j.id FROM keelflow_jobs j"
             " JOIN keelflow_step_runs sr ON sr.job_id=j.id"
             " WHERE sr.run_id=%s AND j.status IN"
-            "   ('pending','claimed','running')"
+            "   ('queued','waiting','claimed','running')"
             " ORDER BY j.created_at DESC LIMIT 1", (run_id,))).fetchone()
         if job:
             await app.state.jobs.cancel(str(job["id"]), ctx)
@@ -254,7 +254,7 @@ async def send_provider(request: Request, rid: int, prov: str):
             JOIN keelflow_step_runs sr ON sr.job_id = j.id
             JOIN keelflow_workflow_runs r ON r.id = sr.run_id
             WHERE r.status='running' AND j.type=%s
-              AND j.status IN ('pending','claimed')
+              AND j.status IN ('waiting','claimed')
               AND j.payload->>'request_id' = %s
             ORDER BY j.created_at DESC LIMIT 1
             """, (wait_type, str(rid)))).fetchone()
@@ -424,7 +424,7 @@ async def job(request: Request, job_id: str):
             " ORDER BY created_at", (job_id,))).fetchall()
     return _render(request, "job.html", {
         "job": r, "audit": audit,
-        "can_cancel": r and r["status"] in ("pending", "claimed", "running")})
+        "can_cancel": r and r["status"] in ("queued", "waiting", "claimed", "running")})
 
 
 @app.post("/jobs/{job_id}/cancel")

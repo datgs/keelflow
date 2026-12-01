@@ -6,13 +6,13 @@ itself, so `push_ex`/`push_many_ex` are UPDATEs inside the caller's
 transaction (commit makes the row claimable — same atomicity guarantee
 as the Chancy adapter).
 
-Claimable = `status='pending' AND run_at<=now() AND dispatch_queued`
+Claimable = `status='queued' AND run_at<=now() AND dispatch_queued`
 — `push_ex` sets the flag on the engine row; human/wait rows never
-receive a dispatch push, so workers cannot steal them regardless of
-registry state.
+receive a dispatch push (they live in `waiting`), so workers cannot
+steal them regardless of registry state.
 
 Leases are per-job: the worker renews `lease_until` for its in-flight
-jobs; the reaper returns expired claims to `pending` (at-least-once,
+jobs; the reaper returns expired claims to `queued` (at-least-once,
 same contract as chancy recovery — handlers must be idempotent).
 Stale-claim fencing: a worker whose heartbeat no longer matches its
 `claimed_by` cancels the local dispatch task.
@@ -98,17 +98,17 @@ class NativeKernel:
         await cursor.execute(
             """
             UPDATE keelflow_jobs j
-               SET status='pending', claimed_by=NULL, lease_until=NULL,
+               SET status='queued', claimed_by=NULL, lease_until=NULL,
                    execution_token=NULL,
                    run_at=%s, dispatch_queued=true,
                    unique_key=COALESCE(j.unique_key, %s),
                    updated_at=now()
-             WHERE j.id=%s AND j.status IN ('pending','claimed','running')
+             WHERE j.id=%s AND j.status IN ('queued','claimed','running')
                AND (%s::text IS NULL OR NOT EXISTS (
                    SELECT 1 FROM keelflow_jobs x
                     WHERE x.type=j.type AND x.unique_key=%s AND x.id<>j.id
-                      AND x.status IN ('pending','claimed','running',
-                                       'blocked')))
+                      AND x.status IN ('queued','waiting','claimed',
+                                       'running')))
             """,
             (run_at, spec.unique_key, job_id, spec.unique_key,
              spec.unique_key),
@@ -122,7 +122,7 @@ class NativeKernel:
                 UPDATE keelflow_jobs
                    SET status='cancelled', updated_at=now(),
                        error='dedup: unique_key already active'
-                 WHERE id=%s AND status='pending' AND dispatch_queued
+                 WHERE id=%s AND status='queued' AND dispatch_queued
                 """,
                 (job_id,),
             )
@@ -291,7 +291,7 @@ class NativeWorker:
     # ── dialect statements ──────────────────────────────────────────────
 
     async def _claim_once(self, limit: int) -> int:
-        """Claim up to `limit` pending rows; returns how many were
+        """Claim up to `limit` queued rows; returns how many were
         claimed (0 → caller waits for wakeup/poll).
 
         The claim consumes retry budget up front — `attempts` counts
@@ -305,7 +305,7 @@ class NativeWorker:
                     """
                     WITH cand AS (
                         SELECT id FROM keelflow_jobs
-                         WHERE status='pending' AND run_at<=now()
+                         WHERE status='queued' AND run_at<=now()
                            AND dispatch_queued
                          ORDER BY run_at, id
                          LIMIT %s
@@ -421,7 +421,7 @@ class NativeWorker:
                 await cur.execute(
                     """
                     UPDATE keelflow_jobs
-                       SET status='pending', claimed_by=NULL, lease_until=NULL,
+                       SET status='queued', claimed_by=NULL, lease_until=NULL,
                            execution_token=NULL, updated_at=now()
                      WHERE status IN ('claimed','running')
                        AND lease_until < now()
@@ -480,7 +480,7 @@ class NativeWorker:
                 await cur.execute(
                     """
                     UPDATE keelflow_jobs
-                       SET status='pending', claimed_by=NULL,
+                       SET status='queued', claimed_by=NULL,
                            lease_until=NULL, execution_token=NULL,
                            updated_at=now()
                      WHERE status IN ('claimed','running')

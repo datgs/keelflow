@@ -37,7 +37,7 @@ demo truncates tables and refuses anything else.)
 
 ```
 [2] WORKER BLACKOUT — stopping the entire fleet for 8s while jobs are in flight
-    while dark: {'pending': 7, 'done': 5, ...}     ← the backlog waits, visible
+    while dark: {'queued': 7, 'done': 5, ...}     ← the backlog waits, visible
 [3] workers return — processing must resume by itself
 [5] ZOMBIE — a running job whose dispatch is dead ...
     engine row running for 20min, kernel dispatch gone —

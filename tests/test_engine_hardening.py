@@ -516,6 +516,8 @@ async def test_definition_drift_fails_run(env, db):
     job_id = str((await (await db.execute(
         "SELECT id FROM keelflow_jobs WHERE type='human.review@v1'"
         " ORDER BY created_at DESC LIMIT 1")).fetchone())[0])
+    await env["human"].claim(db, job_id, Actor.user("fin1"),
+                         roles=["finance"])
     await env["human"].complete(db, job_id, Actor.user("fin1"),
                                 {"decision": "approve"},
                                 roles=["finance"])
@@ -701,7 +703,7 @@ async def test_cancel_api_requires_permission(env, db):
             ref.id, JobContext(actor=Actor.user("u1")))
     row = await (await db.execute(
         "SELECT status FROM keelflow_jobs WHERE id=%s", (ref.id,))).fetchone()
-    assert row[0] == "pending"
+    assert row[0] == "queued"
 
 
 @pytest.mark.asyncio
@@ -821,7 +823,7 @@ async def test_exhausted_failure_lands_in_dlq(env, db):
     row = await (await db.execute(
         "SELECT type, status, payload FROM keelflow_jobs WHERE id=%s",
         (new_id,))).fetchone()
-    assert row[0] == "t.boom@v1" and row[1] == "pending"
+    assert row[0] == "t.boom@v1" and row[1] == "queued"
 
 
 @pytest.mark.asyncio
@@ -941,7 +943,7 @@ async def test_result_max_bytes_fails_loudly(env, db):
 
 
 @pytest.mark.asyncio
-async def test_release_returns_task_to_pending(env, db):
+async def test_release_returns_task_to_waiting(env, db):
     job_id = uuid.uuid4()
     await db.execute(
         "INSERT INTO keelflow_jobs (id, type, status, payload, context,"
@@ -955,7 +957,9 @@ async def test_release_returns_task_to_pending(env, db):
     row = await (await db.execute(
         "SELECT status, claimed_by FROM keelflow_jobs WHERE id=%s",
         (job_id,))).fetchone()
-    assert row == ("pending", None)
+    # human tasks return to `waiting` — the pool state for
+    # outside-progress work; `queued` would wrongly imply self-progress
+    assert row == ("waiting", None)
 
 
 @pytest.mark.asyncio

@@ -191,6 +191,10 @@ class EngineStateMachineService(StateMachineService):
         await storage.job_insert(uow, JobInsert(
             id=str(job_id), type=type_name, payload=payload,
             context=ctx_to_dict(child_ctx),
+            # Human tasks are never self-progressing: they wait for a
+            # person in the Inbox, not for worker pickup.
+            status=("waiting" if type_name.startswith("human.")
+                    else "queued"),
             max_attempts=spec.retry.max_attempts if spec.retry else 3,
             run_at=datetime.now(UTC),
             assignee=assignee,

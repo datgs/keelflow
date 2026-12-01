@@ -204,14 +204,14 @@ async def test_kill_previous_cancel_pending_but_lets_running_drain(env, db):
     assert row == ("running", True)
     cnt = await (await db.execute(
         "SELECT count(*) FROM keelflow_jobs"
-        " WHERE type='nightly.kp@v1' AND status='pending'"
+        " WHERE type='nightly.kp@v1' AND status='queued'"
     )).fetchone()
     assert cnt[0] == 1
 
     # case 2: pending previous (the freshly-enqueued slot job) → cancelled
     pend = await (await db.execute(
         "SELECT id FROM keelflow_jobs"
-        " WHERE type='nightly.kp@v1' AND status='pending'"
+        " WHERE type='nightly.kp@v1' AND status='queued'"
     )).fetchone()
     pending_id = str(pend[0])
     await tick(db, PostgresStorage(DSN), env["reg"], env["kernel"])
@@ -222,7 +222,7 @@ async def test_kill_previous_cancel_pending_but_lets_running_drain(env, db):
     # the tick enqueued a replacement for the next slot
     cnt = await (await db.execute(
         "SELECT count(*) FROM keelflow_jobs"
-        " WHERE type='nightly.kp@v1' AND status='pending'"
+        " WHERE type='nightly.kp@v1' AND status='queued'"
     )).fetchone()
     assert cnt[0] == 1
 

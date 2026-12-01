@@ -251,7 +251,7 @@ async def test_run_and_steps_round_trip(storage, session):
         steps = await storage.steps_get(uow, run_id)
         assert [s["step_id"] for s in steps] == ["s1", "s2"]
         sr = await storage.step_run_for_update(uow, run_id, "s1")
-        assert sr["status"] == "pending"
+        assert sr["status"] == "queued"
         job_id = str(uuid.uuid4())
         await storage.job_insert(uow, _job(job_id))
         await storage.step_attach_job(
@@ -359,7 +359,7 @@ async def test_bulk_partition_and_counts(storage, session):
         assert (n_rows, n_chunks) == (5, 3)
         assert await storage.bulk_pending_count(uow, job_id) == 0
         counts = await storage.chunk_counts(uow, job_id)
-        assert counts == {"pending": 3}
+        assert counts == {"queued": 3}
 
 
 @pytest.mark.asyncio

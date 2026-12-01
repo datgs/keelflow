@@ -193,7 +193,7 @@ class PostgresStorage(Storage):
                     %s,%s)
             ON CONFLICT (type, unique_key)
                 WHERE unique_key IS NOT NULL
-                  AND status IN ('pending','claimed','running','blocked')
+                  AND status IN ('queued','waiting','claimed','running')
             DO NOTHING
             RETURNING id
             """,
@@ -223,7 +223,7 @@ class PostgresStorage(Storage):
         existing = await (
             await conn.execute(
                 "SELECT id FROM keelflow_jobs WHERE type=%s AND unique_key=%s"
-                " AND status IN ('pending','claimed','running','blocked')"
+                " AND status IN ('queued','waiting','claimed','running')"
                 " ORDER BY created_at LIMIT 1",
                 (job.type, job.unique_key),
             )
@@ -271,7 +271,7 @@ class PostgresStorage(Storage):
                 "     progress_timeout_seconds = %s,"
                 "     updated_at=now()"
                 " WHERE id=%s"
-                "   AND (status IN ('pending','running')"
+                "   AND (status IN ('queued','running')"
                 "        OR (status='claimed' AND execution_token IS NULL))"
                 "   AND cancel_requested = false"
                 " RETURNING execution_token",
@@ -292,7 +292,7 @@ class PostgresStorage(Storage):
         `cancel_requested = false` so a committed cancel wins the race —
         this transition requires `cancel_requested = true`: without it,
         a cancel observed at claim time could never terminalize the job
-        (it would stay pending/claimed forever and never advance its
+        (it would stay queued/claimed forever and never advance its
         workflow).
 
         Kernel-owned claims validate the already-minted token; the
@@ -317,7 +317,7 @@ class PostgresStorage(Storage):
                 "     execution_token = gen_random_uuid()::text,"
                 "     updated_at=now()"
                 " WHERE id=%s"
-                "   AND (status = 'pending'"
+                "   AND (status = 'queued'"
                 "        OR (status='claimed' AND execution_token IS NULL))"
                 "   AND cancel_requested = true"
                 " RETURNING execution_token",
@@ -387,15 +387,24 @@ class PostgresStorage(Storage):
         return await cur.fetchone()
 
     async def job_cancel_request(self, uow: UnitOfWork, job_id: str) -> str | None:
+        """Record a cancellation request following ownership boundaries.
+
+        Unowned states terminalize immediately — `queued` machine jobs
+        are pre-start, `waiting` human tasks are unclaimed, `waiting`
+        wait jobs are unowned by construction. Owned states (`claimed`,
+        `running`) only get the flag: machine jobs drain or checkpoint,
+        human tasks honor it at loss-of-ownership boundaries (release,
+        escalation, admin release, reassign).
+        """
         cur = self._cur(uow)
         await cur.execute(
             "UPDATE keelflow_jobs"
             " SET cancel_requested=true,"
-            "     status = CASE WHEN status = 'pending'"
+            "     status = CASE WHEN status IN ('queued','waiting')"
             "                   THEN 'cancelled' ELSE status END,"
             "     updated_at=now()"
             " WHERE id=%s"
-            "   AND status IN ('pending','claimed','running','blocked')"
+            "   AND status IN ('queued','waiting','claimed','running')"
             " RETURNING status",
             (job_id,),
         )
@@ -408,11 +417,11 @@ class PostgresStorage(Storage):
         await self._conn(uow).execute(
             "UPDATE keelflow_jobs"
             " SET cancel_requested=true,"
-            "     status = CASE WHEN status = 'pending'"
+            "     status = CASE WHEN status IN ('queued','waiting')"
             "                   THEN 'cancelled' ELSE status END,"
             "     updated_at=now()"
             " WHERE parent_job_id=%s"
-            "   AND status IN ('pending','claimed','running','blocked')",
+            "   AND status IN ('queued','waiting','claimed','running')",
             (job_id,),
         )
 
@@ -442,7 +451,7 @@ class PostgresStorage(Storage):
 
     async def job_retry_reset(self, uow: UnitOfWork, job_id: str) -> int:
         cur = await self._conn(uow).execute(
-            "UPDATE keelflow_jobs SET status='pending', error=NULL,"
+            "UPDATE keelflow_jobs SET status='queued', error=NULL,"
             " attempts=0, execution_token=NULL, updated_at=now()"
             " WHERE id=%s AND status='failed'",
             (job_id,),
@@ -584,10 +593,10 @@ class PostgresStorage(Storage):
         await cur.execute(
             """
             SELECT id, type, status, payload, assignee, claimed_by,
-                   due_at, created_at
+                   due_at, created_at, cancel_requested
             FROM keelflow_jobs
             WHERE type LIKE 'human.%%'
-              AND status IN ('pending','claimed')
+              AND status IN ('waiting','claimed')
               AND (
                     claimed_by = %s
                  OR assignee = %s
@@ -637,14 +646,48 @@ class PostgresStorage(Storage):
             params,
         )
 
+    async def tasks_overdue_open(
+        self, uow: UnitOfWork, older_than_days: int
+    ) -> list[dict[str, Any]]:
+        """Overdue open human tasks, row-locked for per-row handling.
+
+        The escalation path must distinguish cancelled-flagged rows
+        (loss-of-ownership boundary — terminalize) from plain overdue
+        ones (reassign) — a single batch UPDATE cannot express that, so
+        rows come back here for the service to classify.
+        """
+        cur = self._cur(uow)
+        await cur.execute(
+            """
+            SELECT * FROM keelflow_jobs
+            WHERE type LIKE 'human.%%' AND status IN ('waiting','claimed')
+              AND (
+                    (due_at IS NOT NULL AND due_at < now())
+                 OR (due_at IS NULL
+                     AND created_at < now() - %s * interval '1 day')
+              )
+            FOR UPDATE
+            """,
+            (older_than_days,),
+        )
+        return await cur.fetchall()
+
     async def tasks_escalate_overdue(
         self, uow: UnitOfWork, older_than_days: int, to_role: str
     ) -> int:
+        """Batch-reassign overdue UNFLAGGED human tasks to a role.
+
+        Returns them to `waiting` — they wait for a person, not for an
+        automatic queue. Cancel-flagged tasks are excluded: they hit
+        the loss-of-ownership boundary in the service layer instead
+        (terminalize `cancelled` + step advance, per task).
+        """
         cur = await self._conn(uow).execute(
             """
             UPDATE keelflow_jobs SET assignee=%s, claimed_by=NULL,
-                   status='pending', updated_at=now()
-            WHERE type LIKE 'human.%%' AND status IN ('pending','claimed')
+                   status='waiting', updated_at=now()
+            WHERE type LIKE 'human.%%' AND status IN ('waiting','claimed')
+              AND NOT cancel_requested
               AND (
                     (due_at IS NOT NULL AND due_at < now())
                  OR (due_at IS NULL
@@ -663,7 +706,8 @@ class PostgresStorage(Storage):
         cur = self._cur(uow)
         await cur.execute(
             "SELECT id, status FROM keelflow_jobs"
-            " WHERE type=%s AND status IN ('pending','claimed','running')"
+            " WHERE type=%s"
+            "   AND status IN ('queued','waiting','claimed','running')"
             " ORDER BY created_at DESC LIMIT 1",
             (type_name,),
         )
@@ -749,7 +793,7 @@ class PostgresStorage(Storage):
             "UPDATE keelflow_step_runs SET status='stalled',"
             " updated_at=now()"
             " WHERE run_id=%s AND status IN"
-            " ('pending','claimed','running','blocked')",
+            " ('queued','waiting','claimed','running')",
             (run_id,),
         )
         await self._conn(uow).execute(
@@ -768,7 +812,7 @@ class PostgresStorage(Storage):
         for step_id, type_name in steps:
             await conn.execute(
                 "INSERT INTO keelflow_step_runs (id, run_id, step_id, type,"
-                " status) VALUES (%s, %s, %s, %s, 'pending')",
+                " status) VALUES (%s, %s, %s, %s, 'queued')",
                 (uuid.uuid4(), run_id, step_id, type_name),
             )
 
@@ -837,7 +881,7 @@ class PostgresStorage(Storage):
 
     async def step_reset(self, uow: UnitOfWork, step_run_id: str) -> None:
         await self._conn(uow).execute(
-            "UPDATE keelflow_step_runs SET status='pending', job_id=NULL,"
+            "UPDATE keelflow_step_runs SET status='queued', job_id=NULL,"
             " attempts=attempts+1, updated_at=now() WHERE id=%s",
             (step_run_id,),
         )
@@ -955,7 +999,7 @@ class PostgresStorage(Storage):
         cur = self._cur(uow)
         await cur.execute(
             "SELECT count(*) AS n FROM keelflow_row_status"
-            " WHERE job_id=%s AND status='pending' AND chunk_id IS NULL",
+            " WHERE job_id=%s AND status='queued' AND chunk_id IS NULL",
             (job_id,),
         )
         row = await cur.fetchone()
@@ -968,7 +1012,7 @@ class PostgresStorage(Storage):
         chunk_size: int,
         chunk_ids: list[Any],
     ) -> tuple[int, int]:
-        """One statement: claim pending unchunked rows (SKIP LOCKED),
+        """One statement: claim queued unchunked rows (SKIP LOCKED),
         number them, insert the pre-generated chunks, stamp each row
         with its chunk id. The chunk table is passed via unnest so the
         row→chunk join can hash."""
@@ -978,7 +1022,7 @@ class PostgresStorage(Storage):
             """
             WITH claimed AS (
                 SELECT id FROM keelflow_row_status
-                WHERE job_id=%s AND status='pending' AND chunk_id IS NULL
+                WHERE job_id=%s AND status='queued' AND chunk_id IS NULL
                 ORDER BY id
                 FOR UPDATE SKIP LOCKED
             ),
@@ -992,7 +1036,7 @@ class PostgresStorage(Storage):
             ),
             ins AS (
                 INSERT INTO keelflow_chunks (id, job_id, idx, status)
-                SELECT cid, %s, idx, 'pending' FROM cids
+                SELECT cid, %s, idx, 'queued' FROM cids
                 RETURNING id
             ),
             upd AS (
@@ -1021,8 +1065,8 @@ class PostgresStorage(Storage):
 
     async def rows_reset_processing(self, uow: UnitOfWork, chunk_id: str) -> None:
         await self._conn(uow).execute(
-            "UPDATE keelflow_row_status SET status='pending'"
-            " WHERE chunk_id=%s AND status='processing'",
+            "UPDATE keelflow_row_status SET status='queued'"
+            " WHERE chunk_id=%s AND status='running'",
             (chunk_id,),
         )
 
@@ -1032,7 +1076,7 @@ class PostgresStorage(Storage):
         cur = self._cur(uow)
         await cur.execute(
             "SELECT id, row_key, data FROM keelflow_row_status"
-            " WHERE chunk_id=%s AND status='pending' ORDER BY id",
+            " WHERE chunk_id=%s AND status='queued' ORDER BY id",
             (chunk_id,),
         )
         return await cur.fetchall()
@@ -1399,18 +1443,18 @@ class PostgresStorage(Storage):
         await cur.execute(
             """
             SELECT
-                count(*) FILTER (WHERE status='pending') AS queue_depth,
-                count(*) FILTER (WHERE status='pending'
+                count(*) FILTER (WHERE status='queued') AS queue_depth,
+                count(*) FILTER (WHERE status='queued'
                                  AND run_at <= now()
                                  AND dispatch_queued) AS pending_due,
                 count(*) FILTER (WHERE status='claimed') AS claimed,
                 count(*) FILTER (WHERE status='running') AS running,
-                count(*) FILTER (WHERE status='blocked') AS waiting,
+                count(*) FILTER (WHERE status='waiting') AS waiting,
                 count(*) FILTER (WHERE status='failed'
                                  AND created_at > now() - interval '24 hours')
                     AS failed_24h,
                 EXTRACT(EPOCH FROM (now() - min(created_at)
-                    FILTER (WHERE status='pending'))) AS oldest_pending_s,
+                    FILTER (WHERE status='queued'))) AS oldest_pending_s,
                 EXTRACT(EPOCH FROM avg(updated_at - created_at)
                     FILTER (WHERE status='done'
                             AND created_at > now() - interval '24 hours'))

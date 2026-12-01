@@ -38,7 +38,7 @@ async def db():
 @pytest.mark.asyncio
 async def test_jobs_list_and_filter(db):
     svc = MonitoringService(storage=PostgresStorage(DSN))
-    for i, (t, s) in enumerate([("a@v1", "done"), ("b@v1", "failed"), ("a@v1", "pending")]):
+    for i, (t, s) in enumerate([("a@v1", "done"), ("b@v1", "failed"), ("a@v1", "queued")]):
         await db.execute(
             "INSERT INTO keelflow_jobs (id, type, status, payload, context)"
             " VALUES (gen_random_uuid(), %s, %s, '{}', '{}')",
@@ -55,7 +55,7 @@ async def test_metrics_snapshot(db):
     svc = MonitoringService(storage=PostgresStorage(DSN))
     await db.execute(
         "INSERT INTO keelflow_jobs (id, type, status, payload, context)"
-        " VALUES (gen_random_uuid(), 'x@v1', 'pending', '{}', '{}'),"
+        " VALUES (gen_random_uuid(), 'x@v1', 'queued', '{}', '{}'),"
         "        (gen_random_uuid(), 'x@v1', 'failed', '{}', '{}')"
     )
     m = await svc.metrics_snapshot(db)

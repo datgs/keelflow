@@ -244,6 +244,8 @@ async def test_business_reject_outcome(env, db):
                 break
             await asyncio.sleep(0.1)
         assert human_row
+        await env["human"].claim(
+            db, str(human_row[0]), Actor.user("gl1"), roles=["gl"])
         await env["human"].complete(
             db, str(human_row[0]), Actor.user("gl1"),
             {"decision": "reject", "note": "bad GL code"}, roles=["gl"])
@@ -274,7 +276,7 @@ async def test_business_reject_outcome(env, db):
         for _ in range(150):
             n = await (await db.execute(
                 "SELECT count(*) FROM keelflow_jobs"
-                " WHERE type='human.review@v1' AND status='pending'"
+                " WHERE type='human.review@v1' AND status='waiting'"
             )).fetchone()
             if n[0] == 1:
                 break
@@ -283,8 +285,10 @@ async def test_business_reject_outcome(env, db):
         # approve this time → run completes → entity posted
         task = await (await db.execute(
             "SELECT id FROM keelflow_jobs WHERE type='human.review@v1'"
-            " AND status='pending'"
+            " AND status='waiting'"
         )).fetchone()
+        await env["human"].claim(db, str(task[0]), Actor.user("gl1"),
+                                 roles=["gl"])
         await env["human"].complete(
             db, str(task[0]), Actor.user("gl1"), {"decision": "approve"},
             roles=["gl"])

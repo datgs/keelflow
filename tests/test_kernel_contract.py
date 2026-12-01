@@ -108,12 +108,12 @@ async def _insert_job(kenv, job_id, cursor=None) -> None:
         await target.execute(
             "INSERT INTO keelflow_jobs (id, type, status, payload, context,"
             " run_at, created_at, updated_at)"
-            " VALUES (?, 'test.job@v1', 'pending', '{}', '{}', ?, ?, ?)",
+            " VALUES (?, 'test.job@v1', 'queued', '{}', '{}', ?, ?, ?)",
             (str(job_id), time.time(), time.time(), time.time()))
         return
     await target.execute(
         "INSERT INTO keelflow_jobs (id, type, status, payload, context)"
-        " VALUES (%s, 'test.job@v1', 'pending', %s, %s)",
+        " VALUES (%s, 'test.job@v1', 'queued', %s, %s)",
         (job_id, json.dumps({}), json.dumps({})))
 
 
@@ -385,7 +385,7 @@ async def test_non_queued_row_not_claimed(kenv):
     try:
         await asyncio.sleep(1.0)
         assert KERNEL_DISPATCH_RECORD == []
-        assert await _status(kenv, job_id) == "pending"
+        assert await _status(kenv, job_id) == "queued"
     finally:
         await w.stop(timeout=5)
 

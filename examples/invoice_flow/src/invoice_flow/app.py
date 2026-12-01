@@ -170,7 +170,7 @@ async def invoice_detail(request: Request, number: str):
     if runs:
         detail = await app.state.wf.get_run(c, str(runs[-1]["id"]))
         blocked = [st for st in detail["steps"]
-                   if st["status"] in ("blocked", "claimed")
+                   if st["status"] in ("waiting", "claimed")
                    and st["type"].startswith("human.")]
         meta = {}
         for st in detail["steps"]:
@@ -332,13 +332,15 @@ async def decide(request: Request, tid: str, decision: str,
                 c, tid, actor_for(request), decision, ctx_for(request), note,
                 roles=roles)
         elif row["type"] == "human.posting_fix@v1":
-            # fix-up: mark task done + resume the run in ONE transaction
-            # (resume_run's inner transaction becomes a savepoint).
+            # fix-up: sanctioned composition, NO raw engine-table writes —
+            # claim (already done above, same caller UoW) + human.complete
+            # (strict claimed-by-owner contract) + resume the failed run,
+            # all committing together in ONE transaction. `complete` writes
+            # the audit/result/ownership trail a raw UPDATE cannot.
             async with c.transaction(), c.cursor(row_factory=dict_row) as cur:
-                await cur.execute(
-                    "UPDATE keelflow_jobs SET status='done',"
-                    " result=%s, updated_at=now() WHERE id=%s",
-                    (json.dumps({"decision": decision, "note": note}), tid))
+                await app.state.human.complete(
+                    c, tid, actor_for(request),
+                    {"decision": decision, "note": note}, roles=roles)
                 await cur.execute(
                     "SELECT id FROM keelflow_workflow_runs"
                     " WHERE triggered_by_entity_type='invoice'"

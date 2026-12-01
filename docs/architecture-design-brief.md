@@ -67,7 +67,7 @@ flowchart TD
     W[Workflow def<br/>code + version] --> WR[workflow_run]
     WR --> S1[Step A<br/>type + input]
     S1 -->|outputs: refs| S2[Step B<br/>needs: Step A]
-    S2 --> J[job record<br/>pending]
+    S2 --> J[job record<br/>queued]
     J --> WK[Worker claims<br/>SKIP LOCKED]
     WK --> H[Handler<br/>schema validate + run]
     H -->|result + outputs| WR
@@ -97,14 +97,14 @@ Dependencies stay intentionally shallow (`validate → apply → reconcile`). Co
 All runtime state is durable in PostgreSQL — never in worker memory:
 
 - **Job intent** is written in the same transaction as the triggering data change (transactional outbox). If the data commits, the intent exists; a crash cannot lose a trigger.
-- **Workers poll** `SELECT ... FOR UPDATE SKIP LOCKED` to claim pending jobs. `LISTEN/NOTIFY` may reduce latency; polling remains the fallback. No dispatcher service is required — adding a worker is adding capacity.
-- **Heartbeat/lease**: running workers renew a lease. A reaper (or the claim query) returns expired claims to `pending`, so a dead worker cannot lock work forever.
+- **Workers poll** `SELECT ... FOR UPDATE SKIP LOCKED` to claim queued jobs. `LISTEN/NOTIFY` may reduce latency; polling remains the fallback. No dispatcher service is required — adding a worker is adding capacity.
+- **Heartbeat/lease**: running workers renew a lease. A reaper (or the claim query) returns expired claims to `queued`, so a dead worker cannot lock work forever.
 - **Scheduled work** is just a `run_at` timestamp on the job record; a lightweight scheduler writes intent, the same pull mechanism executes it.
 - **Idempotency**: every handler is safe to re-run (idempotency keys / upserts). Delivery is at-least-once; correctness comes from idempotent processing.
 
 ```mermaid
 flowchart TD
-    T[Transaction:<br/>data change + intent] --> DB[(jobs table<br/>status=pending)]
+    T[Transaction:<br/>data change + intent] --> DB[(jobs table<br/>status=queued)]
     DB --> W1[Worker 1<br/>poll + SKIP LOCKED]
     DB --> W2[Worker 2<br/>poll + SKIP LOCKED]
     W1 -->|heartbeat / lease| DB
@@ -213,13 +213,13 @@ Many ERP steps wait for a person — approve an adjustment, review variance, fix
 ```text
 job record (same jobs table)
   type: "review.approve@v1"
-  status: pending | claimed | done | failed | cancelled
+  status: queued | waiting | claimed | running | done | failed | cancelled | stalled
   claimed_by: user_id | null
   assignee: user_id | role        ← "queue" for people
 ```
 
 - Machines claim via `SKIP LOCKED`; **people claim by opening a task in the Inbox UI** — same lifecycle, same fields.
-- A workflow step whose type is `human.*` creates a human job and parks the workflow run at `blocked` — no worker waits, no connection held.
+- A workflow step whose type is `human.*` creates a human job and parks the workflow run at `waiting` — no worker waits, no connection held.
 - Task timeout = lease: no action within N days → escalation rule (requeue to manager) — reclaim for humans.
 - Completing the task (approve/reject/complete/fix) writes the result, engine resolves `needs`, next step runs.
 - Audit: every human decision is an audit event; `actor: user:u_123`, `via` chain preserved (§6.1).

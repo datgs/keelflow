@@ -66,7 +66,7 @@ async def test_uow_commit_makes_writes_visible(session):
     try:
         async with other.begin() as o:
             row = await storage.job_load(o, uid)
-            assert row and row["status"] == "pending"
+            assert row and row["status"] == "queued"
     finally:
         await other.close()
 

@@ -113,7 +113,7 @@ async def home(request: Request):
         tasks = await (await conn.execute(
             "SELECT count(*) AS n FROM keelflow_jobs"
             " WHERE type LIKE 'human.%'"
-            " AND status IN ('pending','claimed')")).fetchone()
+            " AND status IN ('waiting','claimed')")).fetchone()
         runs = await (await conn.execute(
             "SELECT DISTINCT ON ((inputs->>'question_id')::int)"
             "   inputs->>'question_id' AS qid, id, status, terminal_outcome"
@@ -220,7 +220,7 @@ async def question(request: Request, qid: int):
     blocked = []
     if detail:
         blocked = [st for st in detail["steps"]
-                   if st["status"] in ("blocked", "claimed")
+                   if st["status"] in ("waiting", "claimed")
                    and st["type"].startswith("human.")]
         meta = {}
         for st in detail["steps"]:
@@ -279,6 +279,10 @@ async def complete(request: Request, job_id: str,
                     await conn.execute(
                         "UPDATE demo_rag_questions SET answer=%s"
                         " WHERE id=%s", (answer, int(qid_row["qid"])))
+            # one-click completion: claim + complete in the same caller
+            # UoW (strict completion requires claimed-by-owner)
+            await app.state.human.claim(
+                conn, job_id, Actor.user(uid), roles=ROLES.get(uid, []))
             await app.state.human.complete(
                 conn, job_id, Actor.user(uid),
                 {"decision": decision, "answer": answer, "by": uid},

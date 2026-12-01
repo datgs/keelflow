@@ -536,7 +536,7 @@ async def test_stalled_step_revives_after_key_appears(env, db):
             "SELECT j.id, s.id FROM keelflow_jobs j"
             " JOIN keelflow_step_runs s ON s.job_id = j.id"
             " WHERE s.run_id=%s AND s.step_id='b'"
-            "   AND j.status IN ('pending','claimed','running')"
+            "   AND j.status IN ('queued','claimed','running')"
             " ORDER BY j.created_at DESC LIMIT 1", (ref.id,))).fetchone()
         assert row is not None
         await worker_mod.dispatch(str(row[0]), str(row[1]))
@@ -581,7 +581,7 @@ async def test_zombie_rescue_returns_stuck_running_to_pending(env, db):
     assert counts["rescued"] == 1
     row = await (await db.execute(
         "SELECT status FROM keelflow_jobs WHERE id=%s", (job_id,))).fetchone()
-    assert row[0] == "pending"
+    assert row[0] == "queued"
     # the row dispatches normally afterwards — a fresh worker can adopt it
     await worker_mod.dispatch(str(job_id), str(step_run_id))
     row = await (await db.execute(
@@ -632,7 +632,7 @@ async def test_zombie_rescue_ignores_young_and_human_rows(env, db):
     await db.execute(
         "INSERT INTO keelflow_jobs (id, type, status, payload, context,"
         " updated_at) VALUES (gen_random_uuid(), 'human.review@v1',"
-        " 'pending', '{}', '{}', now() - interval '2 hours')")
+        " 'waiting', '{}', '{}', now() - interval '2 hours')"),  # human row — rescue must exclude it)
     session = await env["storage"].connect()
     counts = await rescue_zombies_once(session, env["storage"],
                                        as_kernel(env["kernel"]), after_s=60)
@@ -656,7 +656,7 @@ async def test_zombie_rescue_preserves_future_delays(env, db):
     await _activate(env, ref.id)
     job_id, _ = await _first_step_job(db, ref.id)
     await db.execute(
-        "UPDATE keelflow_jobs SET status='pending',"
+        "UPDATE keelflow_jobs SET status='queued',"
         " run_at = now() + interval '1 hour',"
         " updated_at = now() - interval '2 hours' WHERE id=%s", (job_id,))
     session = await env["storage"].connect()
@@ -666,6 +666,6 @@ async def test_zombie_rescue_preserves_future_delays(env, db):
     row = await (await db.execute(
         "SELECT status, run_at > now() + interval '50 minutes' AS future"
         " FROM keelflow_jobs WHERE id=%s", (job_id,))).fetchone()
-    assert row[0] == "pending" and row[1] is True
+    assert row[0] == "queued" and row[1] is True
     await session.close()
 

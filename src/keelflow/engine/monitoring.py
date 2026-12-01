@@ -91,7 +91,7 @@ class MonitoringService:
         return await self._store().ops_metrics_snapshot(uow)
 
     async def retry_job(self, uow, job_id: str) -> None:
-        """Ops action: put a failed job back to pending (kernel re-claims)."""
+        """Ops action: put a failed job back to queued (kernel re-claims)."""
         await self._store().job_retry_reset(uow, job_id)
 
     async def purge_expired_records(

@@ -14,7 +14,7 @@ MUST, atomically in `tx`:
 
 1. Validate `payload` against the type's input schema — invalid → raise
    before any write.
-2. INSERT into `keelflow_jobs` (status `pending`, serialized `ctx`).
+2. INSERT into `keelflow_jobs` (status `queued`, serialized `ctx`).
 3. Make the job claimable through the selected kernel in the same TX.
 4. INSERT one `keelflow_outbox` row `job.enqueued` (event dispatcher
    handles delivery).
@@ -23,7 +23,7 @@ Rollback of `tx` MUST leave no trace in any of the three.
 
 `.deduplication_key(k)` — idempotent enqueue. A partial unique index on
 `(type, unique_key)` over non-terminal statuses
-(`pending|claimed|running|blocked`) means a duplicate enqueue
+(`queued|waiting|claimed|running`) means a duplicate enqueue
 **returns the existing job's `JobRef`** — the kernel job and outbox
 inserts are skipped (exactly-once intent). Terminal jobs release the
 key; NULL keys never conflict.
@@ -85,15 +85,25 @@ kernel claims job → dispatch(job_id)
 - Cancellation is **pre-start by default**. `cancel_requested` is
   honored at claim time: a job carrying the flag finishes `cancelled`
   before the handler runs and its owning step becomes `cancelled`.
-  The pending→running transition is an atomic conditional UPDATE
+  The queued→running transition is an atomic conditional UPDATE
   (`cancel_requested=false` required), so a request committed before
   the transition wins — a separate check-then-write would race.
 - `JobService.cancel(job_id, ctx)` is the public request entry point
-  and requires the `job.cancel` permission. `pending` → `cancelled`;
-  `claimed|running|blocked` → flag set, status preserved; terminal
-  jobs and repeated requests are no-ops. When a job terminalizes in
-  the cancel call itself (`pending` → `cancelled`), the owning step is
-  advanced in the same transaction — required for non-kernel
+  and requires the `job.cancel` permission. Cancel follows **ownership
+  boundaries**, per lifecycle:
+  - machine job in `queued` (unowned) → terminalizes `cancelled`
+    immediately;
+  - machine job in `claimed`/`running` (worker-owned) → flag set,
+    status preserved: default jobs drain; types with
+    `cooperative_cancel=True` can stop at a checkpoint;
+  - human job in `waiting` (unclaimed) → terminalizes `cancelled`
+    immediately; in `claimed` → flag only, honored at every
+    loss-of-ownership boundary — see Human jobs below;
+  - wait job in `waiting` (never owned — no claim path exists) →
+    terminalizes `cancelled` immediately at any point before signal;
+  - terminal jobs and repeated requests are idempotent no-ops.
+  When a job terminalizes in the cancel call itself, the owning step
+  is advanced in the same transaction — required for non-kernel
   lifecycles (`wait.*`, `human.*`) that have no later dispatch
   delivery to do it; for machine jobs the worker's terminal skip
   performs the same idempotent write.
@@ -114,7 +124,7 @@ kernel claims job → dispatch(job_id)
   Progress is observational application data, stored independently of the
   handler UoW; it does not prove committed business work. Metadata is
   JSON object data capped at 8 KiB and messages at 256 characters.
-- The pending→running transition mints a fresh `execution_token`
+- The queued→running transition mints a fresh `execution_token`
   (non-reusable across retries and ops `retry_reset`). Progress,
   finish, and reschedule writes are fenced on that token: a write
   carrying an outdated token is rejected — `report_progress()` raises
@@ -132,7 +142,7 @@ kernel claims job → dispatch(job_id)
   an outbox with receiver deduplication, or explicit reconciliation makes replay
   safe; ambiguous external outcomes require manual reconciliation, not blind
   retry. Progress reporting is distinct from cooperative cancellation checkpoints.
-- Cron `overlap="kill_previous"` follows the same rule: a pending
+- Cron `overlap="kill_previous"` follows the same rule: a queued
   previous job is cancelled outright, while a claimed/running one is
   only flagged `cancel_requested` and drains (or checkpoints).
 - Size visibility (two-tier): `result_warning_bytes` (soft, default
@@ -153,9 +163,9 @@ kernel claims job → dispatch(job_id)
 ## Wait jobs (`is_external_wait`, `type` in `wait.*`)
 
 An external-wait type is materialized by workflow steps only — direct
-`builder(...).enqueue()` is rejected. The job row is inserted `pending`
-(and the step marked `blocked`) but **no kernel job is pushed**: nothing
-claims it. The application resolves it later:
+`builder(...).enqueue()` is rejected. The job row is inserted `waiting`
+(and the step is attached as `waiting`) but **no kernel job is pushed**:
+nothing claims it. The application resolves it later:
 
 ```
 external system → application callback route → verify/translate
@@ -164,19 +174,42 @@ external system → application callback route → verify/translate
 ```
 
 Both require the `job.signal` permission, lock the job `FOR UPDATE`,
-accept only `pending|claimed` (first signal wins; later signals raise),
-write `result`, and run `on_job_finished` in the caller's transaction —
-so application domain writes (check rows, correlation tables) commit
-atomically with the resolution. Keelflow does not own webhook routes,
-provider authentication, or external-key correlation; `job_id` is a
-reference, not a credential. Cancelling an open wait terminalizes the
-step `cancelled` like any `blocked` job.
+accept only `waiting` (first signal wins; later signals raise), write
+`result`, and run `on_job_finished` in the caller's transaction — so
+application domain writes (check rows, correlation tables) commit
+atomically with the resolution. `waiting` is the ONLY open state: no
+claim path exists for wait jobs, so `claimed` can only arise from
+corruption and must not be silently accepted. Keelflow does not own
+webhook routes, provider authentication, or external-key correlation;
+`job_id` is a reference, not a credential. Cancelling an open wait
+terminalizes the job `cancelled` and the owning step in the same
+transaction — wait jobs are always unowned, so cancel is always the
+fast path.
 
 ## Human jobs (`type LIKE 'human.%'`)
 
-No kernel claim. Row sits `pending`/`claimed` in `keelflow_jobs` until
+No kernel claim. Row sits `waiting`/`claimed` in `keelflow_jobs` until
 `HumanTaskService.claim|complete` (see `05-human-sm-events.md`).
 `ui.due_in_seconds` sets `due_at` at insert; `release()` returns a
-claimed task to `pending` (claim owner only); `escalate_overdue`
-reassigns any task past `due_at` (or older than N days when `due_at`
-is unset).
+claimed task to `waiting` (claim owner only, or `cancelled` when the
+cancel flag is set); `escalate_overdue` reassigns any task past
+`due_at` (or older than N days when `due_at` is unset).
+
+Cancellation follows ownership boundaries (pinned policy): cancel on
+an unclaimed (`waiting`) human job terminalizes it `cancelled`
+immediately and advances the owning step in the same transaction.
+Cancel on a claimed job sets `cancel_requested` only — never steal
+work in progress. The flag is honored at every loss-of-ownership
+boundary: owner `release`, escalation, admin release, and reassign all
+terminalize `cancelled` (advancing the owning step in the same
+transaction) instead of returning the task to `waiting`. Once claimed,
+**completion wins unconditionally** — `complete` never checks the
+flag: the human work happened in the real world; whether its outputs
+count is domain logic, not engine status. The flag is surfaced in
+read paths (job load, inbox items) so applications can display it.
+Abandoned claims are NOT an engine concern: detecting and acting on
+them is the application's operational responsibility, using
+escalation/monitoring primitives — the engine never adds automatic
+timeouts or force-kill semantics for human work. The linearization
+point is the job row lock: every contender (cancel, complete, release,
+escalate, reassign) is a conditional update serialized on it.

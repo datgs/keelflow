@@ -186,7 +186,7 @@ class EmbedRowsH(BulkJobHandler):
             for r in rows]
         await cur.executemany(
             "INSERT INTO keelflow_row_status (job_id, row_key, status, data)"
-            " VALUES (%s, %s, 'pending', %s)", batch)
+            " VALUES (%s, %s, 'queued', %s)", batch)
         return await super().run(ctx, payload)
 
     async def process_row(self, ctx, row, tx):

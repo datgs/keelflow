@@ -4,8 +4,8 @@
 CREATE TABLE IF NOT EXISTS keelflow_jobs (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     type            TEXT NOT NULL,
-    status          TEXT NOT NULL DEFAULT 'pending'
-                    CHECK (status IN ('pending','claimed','running','done','failed','cancelled','blocked','stalled')),
+    status          TEXT NOT NULL DEFAULT 'queued'
+                    CHECK (status IN ('queued','waiting','claimed','running','done','failed','cancelled','stalled')),
     payload         JSONB NOT NULL DEFAULT '{}',
     context         JSONB NOT NULL DEFAULT '{}',
     attempts        INT NOT NULL DEFAULT 0,
@@ -35,7 +35,7 @@ ALTER TABLE keelflow_jobs ADD COLUMN IF NOT EXISTS progress_timeout_seconds DOUB
 ALTER TABLE keelflow_jobs ADD COLUMN IF NOT EXISTS execution_token TEXT;
 CREATE INDEX IF NOT EXISTS ix_jobs_claim
     ON keelflow_jobs (status, run_at, type)
-    WHERE status = 'pending';
+    WHERE status = 'queued';
 
 -- Native-kernel claim marker: push_ex flips it true; the claim loop only
 -- selects flagged rows (human/wait rows never get a dispatch push).
@@ -43,23 +43,23 @@ ALTER TABLE keelflow_jobs
     ADD COLUMN IF NOT EXISTS dispatch_queued BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE INDEX IF NOT EXISTS ix_jobs_native_claim
     ON keelflow_jobs (run_at, id)
-    WHERE status = 'pending' AND dispatch_queued;
+    WHERE status = 'queued' AND dispatch_queued;
 CREATE INDEX IF NOT EXISTS ix_jobs_key
     ON keelflow_jobs (concurrency_key) WHERE status = 'running';
 -- Idempotent enqueue: at most one non-terminal job per (type, unique_key).
 CREATE UNIQUE INDEX IF NOT EXISTS ux_jobs_unique_key
     ON keelflow_jobs (type, unique_key)
     WHERE unique_key IS NOT NULL
-      AND status IN ('pending','claimed','running','blocked');
+      AND status IN ('queued','waiting','claimed','running');
 CREATE INDEX IF NOT EXISTS ix_jobs_assignee ON keelflow_jobs (assignee)
-    WHERE status IN ('pending','claimed');
+    WHERE status IN ('waiting','claimed');
 
 
 CREATE TABLE IF NOT EXISTS keelflow_workflow_runs (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     workflow    TEXT NOT NULL,
     status      TEXT NOT NULL DEFAULT 'running'
-                CHECK (status IN ('dormant','running','done','failed','cancelled','blocked','stalled')),
+                CHECK (status IN ('dormant','running','done','failed','cancelled','stalled')),
     inputs      JSONB NOT NULL DEFAULT '{}',
     -- Workflow-trigger metadata: set when a state-machine transition
     -- started this run so the terminal callback can find its target.
@@ -97,8 +97,8 @@ CREATE TABLE IF NOT EXISTS keelflow_step_runs (
     run_id       UUID NOT NULL REFERENCES keelflow_workflow_runs(id) ON DELETE CASCADE,
     step_id      TEXT NOT NULL,
     type         TEXT NOT NULL,
-    status       TEXT NOT NULL DEFAULT 'pending'
-                 CHECK (status IN ('pending','claimed','running','done','failed','cancelled','blocked','skipped','stalled')),
+    status       TEXT NOT NULL DEFAULT 'queued'
+                 CHECK (status IN ('queued','waiting','claimed','running','done','failed','cancelled','skipped','stalled')),
     job_id       UUID REFERENCES keelflow_jobs(id),
     outputs      JSONB NOT NULL DEFAULT '{}',
     outputs_bytes INT,                -- serialized size for size-visibility
@@ -114,8 +114,8 @@ CREATE TABLE IF NOT EXISTS keelflow_chunks (
     id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     job_id       UUID NOT NULL REFERENCES keelflow_jobs(id) ON DELETE CASCADE,
     idx          INT NOT NULL,
-    status       TEXT NOT NULL DEFAULT 'pending'
-                 CHECK (status IN ('pending','claimed','running','done','failed','cancelled')),
+    status       TEXT NOT NULL DEFAULT 'queued'
+                 CHECK (status IN ('queued','running','done','failed','cancelled')),
     row_range    INT4RANGE,
     claimed_by   TEXT,
     lease_until  TIMESTAMPTZ,
@@ -132,8 +132,8 @@ CREATE TABLE IF NOT EXISTS keelflow_row_status (
     job_id     UUID NOT NULL REFERENCES keelflow_jobs(id) ON DELETE CASCADE,
     chunk_id   UUID REFERENCES keelflow_chunks(id) ON DELETE SET NULL,
     row_key    TEXT NOT NULL,
-    status     TEXT NOT NULL DEFAULT 'pending'
-               CHECK (status IN ('pending','processing','done','failed')),
+    status     TEXT NOT NULL DEFAULT 'queued'
+               CHECK (status IN ('queued','running','done','failed')),
     error      TEXT,
     data       JSONB,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),

@@ -99,7 +99,7 @@ async def _parent(db, type_name, disposition="archive"):
 
 async def _stage(db, job_id, keys, statuses=None):
     for i, k in enumerate(keys):
-        st = (statuses or {}).get(k, "pending")
+        st = (statuses or {}).get(k, "queued")
         await db.execute(
             "INSERT INTO keelflow_row_status (job_id, row_key, status, data)"
             " VALUES (%s, %s, %s, %s)",
@@ -112,10 +112,10 @@ async def _run_chunk(db, parent, keys=None):
     cid = uuid.uuid4()
     await db.execute(
         "INSERT INTO keelflow_chunks (id, job_id, idx, status)"
-        " VALUES (%s,%s,0,'pending')", (cid, parent))
+        " VALUES (%s,%s,0,'queued')", (cid, parent))
     await db.execute(
         "UPDATE keelflow_row_status SET chunk_id=%s WHERE job_id=%s"
-        " AND status='pending'", (cid, parent))
+        " AND status='queued'", (cid, parent))
     await ChunkJobHandler().run(
         JobContext(actor=Actor.system(), extra={"job_id": parent}),
         ChunkPayload(parent_job_id=str(parent), chunk_id=str(cid)),

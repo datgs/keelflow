@@ -140,7 +140,7 @@ async def test_redelivery_after_crash_window_is_absorbed(app_conn, engine):
 
     # jobs now terminate (simulating time passing — a worker completes)
     await engine["conn"].execute(
-        "UPDATE keelflow_jobs SET status='done' WHERE status='pending'")
+        "UPDATE keelflow_jobs SET status='done' WHERE status='queued'")
 
     # redelivery: must not duplicate even though the job is terminal —
     # THIS is why the non-terminal dedup window was insufficient

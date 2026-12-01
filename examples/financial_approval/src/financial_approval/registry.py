@@ -290,7 +290,7 @@ class PayLinesBulkH(BulkJobHandler):
         job_id = ctx.extra["job_id"]
         await cur.execute(
             "INSERT INTO keelflow_row_status (job_id, row_key, status, data)"
-            " SELECT %s, 'line-'||id, 'pending',"
+            " SELECT %s, 'line-'||id, 'queued',"
             " jsonb_build_object('line_id', id, 'invoice_no', invoice_no,"
             " 'amount', amount::text, 'request_id', request_id)"
             " FROM demo_pay_lines WHERE request_id=%s ORDER BY line_no",

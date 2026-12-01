@@ -6,7 +6,7 @@ items. (Python reference: `tests/` in `keelflow` —
 
 | # | Claim | How to prove |
 |---|---|---|
-| 1 | Durable intent | Kill a worker mid-chunk → new worker resumes pending rows only; no lost work, no duplicates |
+| 1 | Durable intent | Kill a worker mid-chunk → new worker resumes queued rows only; no lost work, no duplicates |
 | 2 | Transactional triggers | Rollback after `enqueue`/`publish`/`transition` → no phantom job/event; commit → visible |
 | 3 | Bulk throughput | ≥10k rows/s engine overhead for noop handler at 100k rows; all row statuses observable |
 | 4 | Ordering safety | Parallel chunks on disjoint `concurrency_key`s; serialized execution on same key |

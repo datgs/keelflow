@@ -111,7 +111,7 @@ async def main() -> None:
             for i in range(20):
                 await cur.execute(
                     "INSERT INTO keelflow_row_status (job_id, row_key,"
-                    " status, data) VALUES (%s, %s, 'pending', %s)",
+                    " status, data) VALUES (%s, %s, 'queued', %s)",
                     (ref.id, f"SKU-{i}", f'{{"sku":"SKU-{i}"}}'),
                 )
         print(f"bulk job {ref.id}")

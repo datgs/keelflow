@@ -164,8 +164,8 @@ async def test_wait_step_parks_then_signal_advances(env, db):
             db,
             "SELECT status FROM keelflow_step_runs"
             " WHERE run_id=%s AND step_id='hook'",
-            (run.id,), "blocked")
-        assert hook == "blocked"
+            (run.id,), "waiting")
+        assert hook == "waiting"
         # no kernel claim was created for the wait job
         wait_job = await (await db.execute(
             "SELECT job_id FROM keelflow_step_runs"
@@ -213,7 +213,7 @@ async def test_signal_failure_fails_step_and_run(env, db):
             db,
             "SELECT status FROM keelflow_step_runs"
             " WHERE run_id=%s AND step_id='hook'",
-            (run.id,), "blocked")
+            (run.id,), "waiting")
         wait_job = await (await db.execute(
             "SELECT job_id FROM keelflow_step_runs"
             " WHERE run_id=%s AND step_id='hook'", (run.id,))).fetchone()
@@ -249,7 +249,7 @@ async def test_signal_guards(env, db):
             db,
             "SELECT status FROM keelflow_step_runs"
             " WHERE run_id=%s AND step_id='hook'",
-            (run.id,), "blocked")
+            (run.id,), "waiting")
         wait_job = (await (await db.execute(
             "SELECT job_id FROM keelflow_step_runs"
             " WHERE run_id=%s AND step_id='hook'", (run.id,))).fetchone())[0]
@@ -284,7 +284,7 @@ async def test_signal_guards(env, db):
             db,
             "SELECT status FROM keelflow_step_runs"
             " WHERE run_id=%s AND step_id='hook'",
-            (run2.id,), "blocked")
+            (run2.id,), "waiting")
         wait2 = (await (await db.execute(
             "SELECT job_id FROM keelflow_step_runs"
             " WHERE run_id=%s AND step_id='hook'", (run2.id,))).fetchone())[0]
@@ -309,7 +309,7 @@ async def test_concurrent_signals_single_winner(env, db):
             db,
             "SELECT status FROM keelflow_step_runs"
             " WHERE run_id=%s AND step_id='hook'",
-            (run.id,), "blocked")
+            (run.id,), "waiting")
         wait_job = (await (await db.execute(
             "SELECT job_id FROM keelflow_step_runs"
             " WHERE run_id=%s AND step_id='hook'", (run.id,))).fetchone())[0]
@@ -370,7 +370,7 @@ async def test_wait_random_event_sequences(env, db, seed):
                 db,
                 "SELECT status FROM keelflow_step_runs"
                 " WHERE run_id=%s AND step_id=%s",
-                (run.id, wid), "blocked")
+                (run.id, wid), "waiting")
 
         # build a randomized event plan per wait — ops within a wait
         # keep their order (a 'dup' only ever follows a resolving op);
@@ -452,7 +452,7 @@ async def test_wait_random_event_sequences(env, db, seed):
                 "SELECT status FROM keelflow_step_runs"
                 " WHERE run_id=%s AND step_id=%s", (run.id, wid)
             )).fetchone()
-            assert step[0] == "blocked"    # untouched waits stay open
+            assert step[0] == "waiting"    # untouched waits stay open
 
         # job and step statuses agree; first resolution won the payload
         for wid, want in expected.items():
@@ -487,7 +487,7 @@ async def test_wait_random_concurrent_storm(env, db, seed):
             db,
             "SELECT status FROM keelflow_step_runs"
             " WHERE run_id=%s AND step_id='hook'",
-            (run.id,), "blocked")
+            (run.id,), "waiting")
         wait_job = (await (await db.execute(
             "SELECT job_id FROM keelflow_step_runs"
             " WHERE run_id=%s AND step_id='hook'", (run.id,))).fetchone())[0]
@@ -523,7 +523,7 @@ async def test_wait_random_concurrent_storm(env, db, seed):
         mutating = [r for r in landed if r[0] in
                     ("done", "failed", "cancelled")]
         # cancel may co-land with a signal only if both raced the same
-        # 'pending' read — the JOB row decides the truth, not the calls
+        # 'waiting' read — the JOB row decides the truth, not the calls
         final = await (await db.execute(
             "SELECT status FROM keelflow_jobs WHERE id=%s", (jid,)
         )).fetchone()
