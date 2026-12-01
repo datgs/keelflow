@@ -879,6 +879,15 @@ claim fencing or bounded attempt accounting for crashes before engine dispatch.
 - [ ] `payload_max_bytes` reviewed for large payloads.
 - [ ] SuperAdmin bound to localhost or behind a proxy — it has **no auth**.
 - [ ] Permissions populated in `JobContext.permissions`; guards rely on it.
+- [ ] `idle_in_transaction_session_timeout` set on the database (e.g.
+  `ALTER ROLE … SET idle_in_transaction_session_timeout = '5min'`). A
+  worker process wedged mid-dispatch (loop stall, unhandled cancellation,
+  orphaned executor child) otherwise leaves its open transaction — and
+  its row locks — in place indefinitely, and because schema/index DDL
+  queues `ACCESS EXCLUSIVE` behind the zombie's share locks, the jam
+  snowballs across `keelflow_jobs` readers. Observed in stress soaks.
+  The server-side timeout is the reliable safety net; engine code
+  cannot fix a frozen client.
 
 ## Cross-database integration with protection keys
 
