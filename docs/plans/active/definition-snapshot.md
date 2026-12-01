@@ -131,24 +131,34 @@ consumes it.
     Validation must prove: drift-failed run with a trigger configured
     → entity receives the `on_failed` transition.
 11. **Jobs already dispatched are not cancelled on drift.** Drift
-    terminalizes the run *record* — machine jobs already running
-    complete or fail naturally, and their completion settles the step
-    row but cannot advance the run further (`advance_run` no-ops on a
-    non-running run). Human/wait tasks parked in assignees' queues are
-    NOT recalled: they become orphaned completions visible in ops
-    views. No external effect is rolled back. Rationale: cancellation
-    is ownership- and side-effect-sensitive; silently killing in-flight
+    terminalizes the run *record* — machine jobs already dispatched
+    (whether still `queued`, `claimed`, or `running`) complete or fail
+    naturally, and their completion settles the step row but cannot
+    advance the run further (`advance_run` no-ops on a non-running
+    run). Human/wait tasks parked in assignees' queues are NOT
+    recalled: they become orphaned completions visible in ops views.
+    No external effect is rolled back. Rationale: cancellation is
+    ownership- and side-effect-sensitive; silently killing in-flight
     work is worse than a terminal run with completed leaf work. This
     must be stated in the spec so operators understand what a
     drift-failed run does and does not stop.
-12. **Resume semantics after drift: resume re-runs the drift check.**
-    No special rebase operation exists. `resume_run` on a drift-failed
-    run re-enters `advance_run`, which re-compares hashes: if the
-    definition was reverted (hash matches again — the legitimate
-    operator recovery path), the run proceeds; if it still differs,
-    the run fails again on the same diagnostic. This falls out of the
-    design naturally but must be tested explicitly, because silent
-    immediate re-failure without explanation would confuse operators.
+12. **Drift recovery is revert-then-resume — and `resume_run` is
+    loosened for exactly this case (user decision).** Verified
+    contradiction in current code: `resume_run` requires
+    `steps_resumable` to return at least one failed/rejected step
+    (`workflow.py:179-183`), but pure drift failure marks no step
+    failed — a drift-only run today could never resume. Key fact that
+    makes the loosening safe: `terminal_outcome='failed'` with zero
+    resumable steps can ONLY arise from drift failure (every other
+    failure path marks its step failed). Therefore: when the run is
+    resumable-failed and no resumable steps exist, `resume_run` no
+    longer raises — the reset loop is a no-op, `run_reopen` flips the
+    run back to running, and `advance_run` re-compares hashes. Hash
+    matches (operator reverted the definition) → the run proceeds
+    with all completed work intact — no replay of successful
+    machine steps, which is the whole point of durable execution.
+    Hash still differs → the run fails again on the same diagnostic.
+    This must be tested both ways.
 13. **Run-detail API exposes the snapshot.** `WorkflowService.get_run`
     must source step structure (`needs`, and future guard/input
     display fields) from the snapshot when present, falling back to
@@ -159,6 +169,14 @@ consumes it.
     through (its `SELECT *` already does) — verify, don't assume.
     Consumers never reconstruct structure by joining step_runs with
     the live registry themselves.
+14. **Protection-key hook/grace resolve at dispatch from the live
+    registry — documented consequence.** `validation_hook` and
+    `validation_grace_seconds` are resolved per-dispatch against the
+    current registry definition (`worker.py:771-775`), so deploying a
+    hook/grace change affects in-flight runs without triggering drift.
+    This is consistent with the hook being code (decision 3) and with
+    job-type behavior (decision 2), but must be stated in the spec so
+    nobody expects the snapshot to freeze validation behavior.
 
 ## Scope
 
@@ -170,7 +188,9 @@ In scope:
 - Canonical serializer + hash — new module, plus round-trip tests.
 - `src/keelflow/engine/workflow.py` — snapshot capture in `start()`;
   hash comparison in `advance_run` replacing/extending step-set drift
-  detection; shell-run `activate()` path consistency.
+  detection; shell-run `activate()` path consistency; `resume_run`
+  loosened for the empty-resumable drift case (decision 12);
+  `get_run` structure sourcing from the snapshot (decision 13).
 - `spec/03-workflow.md` — update advance safety rules: semantic drift
   definition, hash comparison, NULL-legacy behavior; visibility note.
 - `spec/01-schema.md` — new columns documentation.
@@ -234,8 +254,10 @@ concern, not needed for FlowUI execution graphs of workflows).
   no special casing; missing state machine is a pre-existing edge.
 - 2026-12-01: in-flight jobs are not cancelled on drift; parked
   human/wait tasks become orphaned completions; stated in spec.
-- 2026-12-01: no rebase operation; resume re-runs the drift check,
-  making "revert the definition" the operator recovery path.
+- 2026-12-01 (user-confirmed): drift recovery is revert-then-resume;
+  `resume_run` loosened for the empty-resumable case, which can only
+  arise from drift — no replay of completed work, no new-run
+  side-effect duplication.
 - 2026-12-01: run-detail API owns structure sourcing
   (`structure_source` as-run/current-fallback/unavailable); consumers
   never merge step_runs with the live registry themselves.
@@ -257,15 +279,19 @@ concern, not needed for FlowUI execution graphs of workflows).
 - Positive (callback contract): drift-failed run with a workflow
   trigger configured → the entity receives the `on_failed` transition
   in the same terminalization.
-- Positive (resume recovery): drift-failed run, definition reverted
-  to the original document (hash matches again) → `resume_run`
-  proceeds and the run advances.
+- Positive (resume recovery): pure drift-failed run (no failed
+  steps), definition reverted to the original document (hash matches
+  again) → `resume_run` no longer raises "no resumable step", the
+  run reopens, advances, and completed steps are NOT replayed.
 - Negative (resume re-fail): drift-failed run, definition still
   diverged → `resume_run` re-fails with the drift diagnostic, no
   silent loop.
 - Negative (dispatch containment): drift detected with a machine job
   in flight → the job completes naturally, its step settles, but no
-  further step is dispatched.
+  further step is dispatched. Also covers a step whose job was
+  enqueued but not yet claimed when drift was detected: the job
+  still runs (it was already dispatched); nothing downstream
+  dispatches.
 - Negative: unrelated registry additions (new workflow definitions)
   do not affect in-flight runs; unedited definitions never false-positive.
 - Negative: a job-type retry-policy change does NOT drift-fail
