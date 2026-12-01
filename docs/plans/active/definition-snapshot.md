@@ -11,7 +11,7 @@ document use the NEW target vocabulary where relevant.
 
 ## Outcome
 
-Every workflow run carries a complete, immutable snapshot of the workflow
+Every workflow run carries an immutable snapshot of the workflow
 definition it was started with, plus a hash of that definition's canonical
 serialization. As a result:
 
@@ -20,10 +20,11 @@ serialization. As a result:
    even after the registry definition has been edited or removed.
 2. Definition drift detection is semantic, not structural-only: today
    `advance_run` fails the run only when the *step set* diverges; after
-   this plan, any definition change that alters the canonical
-   serialization (guard edits, input rewiring, retry changes) also
-   terminalizes the run `failed` for drift instead of silently executing
-   hybrid logic.
+   this plan, any change to the workflow definition document (guard
+   edits, input rewiring, needs rewiring) also terminalizes the run
+   `failed` for drift instead of silently executing hybrid logic.
+   Scope is deliberately limited to what `WorkflowDefinition` owns —
+   see design decision 2.
 
 Non-goals: definition versioning (immutable versioned definitions with a
 version store) — this plan is the cheap, correct subset; versioning may
@@ -48,33 +49,72 @@ consumes it.
 ## Design (pinned decisions)
 
 1. **New columns on `keelflow_workflow_runs`:**
-   - `definition_snapshot JSONB` — the full definition as-loaded at
-     `start()` time, serialized from the registry spec object (NOT copied
+   - `definition_snapshot JSONB` — the definition as-loaded at
+     `start()` time, projected from the registry spec object (NOT copied
      from YAML source files — code-built definitions must produce the
      identical canonical form).
    - `definition_hash TEXT` — hash of the canonical serialization.
-   - Snapshot payload includes `format_version` for future evolution.
-2. **Canonical serialization is a first-class artifact.** One serializer
+   - Snapshot payload includes `format_version` as envelope metadata
+     (NOT part of the hashed input — see decision 4 below).
+2. **Snapshot scope is exactly what `WorkflowDefinition` owns.**
+   The snapshot covers `name` and `steps` (id, type, input, needs,
+   if_expr) plus plain-data workflow fields. It does NOT cover retry
+   policies or other job-type configuration, and does NOT cover state
+   machine triggers. Rationale: the unit of drift is the unit of
+   authorship — editing a workflow YAML is one act; changing a job
+   type's retry is a code deploy affecting every workflow that uses it.
+   The critical drift cases (guard edits, input rewiring) live inside
+   `WorkflowDefinition` and are fully covered. Consequence, stated in
+   the spec: job-type retry/timeout behavior resolves against the
+   *current* registry at dispatch time, not the snapshot — which is
+   usually desirable (a retry-policy fix applies to upcoming retries of
+   in-flight runs).
+3. **Snapshot is a document projection, not a Python-object
+   serialization.** Two fields are excluded because they are runtime
+   objects, not portable data: `inputs_schema` (a Pydantic class) and
+   `validation_hook` (a callable). These are code — changing them is a
+   deploy — and are documented as outside drift detection.
+   `validation_grace_seconds` is plain data and is included when set.
+   The round-trip gate is therefore: project(spec object) → canonical
+   JSON → reparse → equality over data fields — not equality of the
+   original Python object.
+4. **Canonical serialization is a first-class artifact.** One serializer
    module (e.g. `src/keelflow/engine/defn_snapshot.py` or compiler-side —
    implementer chooses the better home) produces canonical JSON: stable
-   key ordering, no whitespace dependence, complete field coverage
-   (steps, type, needs, if_expr, input, retry, triggers). Hash is
-   computed over this canonical form (sha256 hex is fine).
-3. **Drift detection upgrade:** on every advance, compute the current
+   key ordering, no whitespace dependence. The hash input is the
+   canonical serialization of the definition DATA ONLY — envelope
+   metadata (`format_version`) is excluded, so future envelope changes
+   never invalidate in-flight hashes. Rule pinned for future format
+   changes: any change to the canonical serialization is a breaking
+   change that must be handled explicitly in that release (re-hash
+   policy or accepted in-flight failure with clear diagnostic) — no
+   silent automatic migration. Today there is only format v1.
+   Boundary stated in the spec: the snapshot does not freeze handler
+   code — drift detection covers definition data, not the behavior of
+   the Python handler behind a job type.
+5. **Drift detection upgrade:** on every advance, compute the current
    registry definition's hash and compare with the run's stored hash.
    Mismatch → terminalize run `failed` with a drift diagnostic naming
-   the run and workflow — replacing/extending the current step-set
-   comparison (the step-set check becomes redundant if the hash covers
-   step ids, which it must). Runs started before this change (NULL
-   hash) keep the legacy step-set behavior — see migration note.
-4. **NULL fallback for pre-existing runs:** runs with NULL snapshot use
+   the run and workflow — replacing the current step-set comparison
+   (redundant once the hash covers step ids). Runs started before this
+   change (NULL hash) keep the legacy step-set behavior — see migration
+   note.
+6. **Missing definition is drift (bug fix bundled):** if
+   `registry.workflow()` raises because the definition was removed from
+   the registry, `advance_run` must treat this as drift — terminalize
+   the run `failed` with a "definition no longer registered" diagnostic
+   instead of propagating the exception. Today this exception propagates
+   out of the finish transaction, redelivery replays it forever, and the
+   run is stuck `running` permanently — a pre-existing bug this plan
+   fixes on the same path.
+7. **NULL fallback for pre-existing runs:** runs with NULL snapshot use
    the registry definition for display with an explicit
    "structure is current-definition, not as-run" flag in any consumer.
-5. **Visibility note (documented decision, not a side effect):** reading
+8. **Visibility note (documented decision, not a side effect):** reading
    a run detail now exposes the workflow's structure — guard logic and
    input wiring — to whoever can read runs. Accepted for the operator
    console posture; must be stated in spec/docs.
-6. **Behavior change acknowledgment:** upgrading drift detection to
+9. **Behavior change acknowledgment:** upgrading drift detection to
    semantic level means definition edits that are currently "safe"
    (guard tweaks on in-flight runs) will fail those runs after this
    change. This is intentional — hybrid execution is worse than a loud
@@ -106,10 +146,11 @@ concern, not needed for FlowUI execution graphs of workflows).
 
 - **Round-trip fidelity failure** — serializer misses fields → drift
   hash false positives or UI renders wrong structure. Mitigation is
-  mandatory: round-trip test (spec object → snapshot → reparse →
-  equality) covering both YAML-loaded and code-built definitions,
-  including guards, input templates with `${{ }}` refs, retry policies,
-  and workflow triggers. This test is the gate for the whole plan.
+  mandatory: round-trip test (project spec object → canonical JSON →
+  reparse → equality over data fields) covering both YAML-loaded and
+  code-built definitions, including guards, input templates with
+  `${{ }}` refs, and needs wiring. This test is the gate for the whole
+  plan.
 - **Hash instability** — non-canonical serialization (dict ordering,
   float formatting) causes false drift positives on identical
   definitions. Canonicalization test: same definition serialized twice
@@ -138,17 +179,36 @@ concern, not needed for FlowUI execution graphs of workflows).
   the snapshot (shares one serializer — splitting would write it twice).
 - 2026-12-01: run-detail visibility of definition structure accepted and
   documented as a decision.
+- 2026-12-01 (user-confirmed): snapshot scope = exactly what
+  `WorkflowDefinition` owns; job-type retry/trigger config excluded;
+  unit of drift = unit of authorship.
+- 2026-12-01 (user-confirmed): snapshot is a data projection;
+  `inputs_schema`/`validation_hook` excluded as runtime objects; round
+  trip defined over data fields.
+- 2026-12-01 (user-confirmed): missing registry definition treated as
+  drift — bundles the pre-existing stuck-forever redelivery bug fix.
+- 2026-12-01 (user-confirmed): hash input excludes envelope metadata;
+  canonical format changes are explicit breaking changes, no silent
+  migration; handler code is outside drift coverage.
 
 ## Validation
 
-- Round-trip equality test: YAML-loaded and code-built definitions,
-  full field coverage — the gate for the plan.
+- Round-trip equality test over the data projection: YAML-loaded and
+  code-built definitions, full field coverage of steps/input/needs/
+  if_expr — the gate for the plan. Explicitly verifies that runtime
+  objects (`inputs_schema`, `validation_hook`) are excluded without
+  error rather than serialized.
 - Canonicalization stability test: identical input → byte-identical
   serialization, stable hash.
 - Positive: run started, definition guard edited afterwards, next
   advance terminalizes the run failed with drift diagnostic.
+- Positive (bug fix): definition removed from the registry entirely →
+  next advance terminalizes the run failed with "definition no longer
+  registered" diagnostic instead of redelivering forever.
 - Negative: unrelated registry additions (new workflow definitions)
   do not affect in-flight runs; unedited definitions never false-positive.
+- Negative: a job-type retry-policy change does NOT drift-fail
+  in-flight runs (out of snapshot scope — documented behavior).
 - NULL-legacy: a run row with NULL snapshot/hash uses step-set comparison
   and displays with the not-as-run flag path.
 - Full pytest suite passes.
