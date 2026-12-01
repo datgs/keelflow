@@ -169,14 +169,49 @@ consumes it.
     through (its `SELECT *` already does) — verify, don't assume.
     Consumers never reconstruct structure by joining step_runs with
     the live registry themselves.
-14. **Protection-key hook/grace resolve at dispatch from the live
-    registry — documented consequence.** `validation_hook` and
-    `validation_grace_seconds` are resolved per-dispatch against the
-    current registry definition (`worker.py:771-775`), so deploying a
-    hook/grace change affects in-flight runs without triggering drift.
-    This is consistent with the hook being code (decision 3) and with
-    job-type behavior (decision 2), but must be stated in the spec so
-    nobody expects the snapshot to freeze validation behavior.
+14. **Protection-key validation resolves at dispatch from the live
+    registry — with per-element precision.** Per-dispatch validation
+    reads the hook and grace from the current registry definition
+    (`worker.py:771-775`). Consequences, stated exactly in the spec:
+    - `validation_hook` is a callable — code, outside the hash
+      (decision 3). Deploying a hook change affects in-flight runs
+      WITHOUT triggering drift. This is consistent with handler code
+      being outside drift coverage.
+    - `validation_grace_seconds` IS plain data inside the snapshot
+      and hash (decision 3) — changing it in the definition document
+      drifts the run at the next advance, even though already-
+      dispatched jobs continue under whichever grace was live when
+      they validated. These two facts coexist deliberately: the hash
+      guards the authored document; dispatch behavior uses the live
+      registry. The spec must state both so neither is a surprise.
+15. **Retry resolution is per-field, not wholesale current-registry —
+    wording correction.** Decision 2's consequence is stated too
+    broadly. Verified: `max_attempts` is frozen onto the job row at
+    enqueue (`workflow.py:515` etc.) and the claim-budget check reads
+    the row (`worker.py:319-335`), while the backoff delay
+    (base/backoff/jitter) is computed per-retry from the live registry
+    spec (`worker.py:839-847`). The spec must say per-field: attempt
+    budget is fixed at enqueue; retry timing follows the current
+    registry. Neither is covered by the hash — consistent with
+    decision 2 — but the documentation must be accurate about which
+    is which.
+16. **Protected job dispatching with a missing workflow definition
+    defers — never terminalizes, never runs.** Verified edge: for a
+    protection-key workflow step, validation looks up the workflow
+    definition in the registry at dispatch time (`worker.py:771`); a
+    missing definition raises before validation can run. Pinned
+    behavior: this is treated under the existing decision-0004 rule
+    for hook errors — defer the job without deadline pressure (no
+    stall, no failure, handler never runs). Rationale: validation
+    cannot be honestly performed without the hook, and any terminal
+    outcome would be false evidence in either direction. Operator
+    recovery: restore the definition (job proceeds on next dispatch),
+    or cancel/rescue the orphaned job manually. This edge is
+    pre-existing and independent of drift, but decision 11's promise
+    ("dispatched jobs complete or fail naturally") is narrowed
+    accordingly: jobs dispatched from a since-deleted protection-key
+    workflow defer rather than complete naturally. The deferral path
+    must log loudly so the orphan is discoverable in ops views.
 
 ## Scope
 
@@ -261,6 +296,13 @@ concern, not needed for FlowUI execution graphs of workflows).
 - 2026-12-01: run-detail API owns structure sourcing
   (`structure_source` as-run/current-fallback/unavailable); consumers
   never merge step_runs with the live registry themselves.
+- 2026-12-01: retry resolution documented per-field (budget frozen at
+  enqueue, backoff live) after verifying the mixed behavior in code.
+- 2026-12-01: grace is hash-covered data (drifts); hook is uncovered
+  code (no drift) — the spec states both explicitly.
+- 2026-12-01: protected job with missing workflow definition defers
+  under the existing hook-error rule — no new terminal semantics;
+  decision 11's natural-completion promise narrowed accordingly.
 
 ## Validation
 
@@ -279,6 +321,11 @@ concern, not needed for FlowUI execution graphs of workflows).
 - Positive (callback contract): drift-failed run with a workflow
   trigger configured → the entity receives the `on_failed` transition
   in the same terminalization.
+- Positive (triggered recovery end-to-end): triggered run drifts →
+  entity receives `on_failed`; operator reverts the definition →
+  `resume_run` reopens and advances; run completes → entity receives
+  the final outcome transition exactly once, with no double
+  transition and no rollback of the intermediate failure state.
 - Positive (resume recovery): pure drift-failed run (no failed
   steps), definition reverted to the original document (hash matches
   again) → `resume_run` no longer raises "no resumable step", the
@@ -296,6 +343,17 @@ concern, not needed for FlowUI execution graphs of workflows).
   do not affect in-flight runs; unedited definitions never false-positive.
 - Negative: a job-type retry-policy change does NOT drift-fail
   in-flight runs (out of snapshot scope — documented behavior).
+  Per-field assertions: a max_attempts change does NOT retroactively
+  alter a dispatched job's budget; a backoff change DOES alter the
+  next retry delay (both documented, neither drift).
+- Positive (grace is data): editing `validation_grace_seconds` in
+  the definition document drift-fails the run at next advance.
+- Negative (hook is code): redeploying a changed `validation_hook`
+  with an unchanged definition document does NOT drift-fail the run.
+- Positive (protected-job edge): workflow definition deleted while
+  its protection-key job is dispatched-but-not-yet-run → the job
+  defers with a loud log; it neither runs the handler nor settles
+  terminally; restoring the definition lets it proceed.
 - NULL-legacy: a run row with NULL snapshot/hash uses step-set comparison
   and displays with `structure_source = "current-fallback"`; when the
   registry definition is also missing the response reports
