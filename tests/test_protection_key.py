@@ -577,7 +577,9 @@ async def test_zombie_rescue_returns_stuck_running_to_pending(env, db):
 
     session = await env["storage"].connect()
     counts = await rescue_zombies_once(session, env["storage"],
-                                       as_kernel(env["kernel"]), after_s=60)
+                                       as_kernel(env["kernel"]),
+                                       registry=env["reg"],
+                                       after_s=60)
     assert counts["rescued"] == 1
     row = await (await db.execute(
         "SELECT status FROM keelflow_jobs WHERE id=%s", (job_id,))).fetchone()
@@ -605,11 +607,24 @@ async def test_zombie_rescue_honors_cancel(env, db):
         " updated_at = now() - interval '1 hour' WHERE id=%s", (job_id,))
     session = await env["storage"].connect()
     counts = await rescue_zombies_once(session, env["storage"],
-                                       as_kernel(env["kernel"]), after_s=60)
+                                       as_kernel(env["kernel"]),
+                                       registry=env["reg"],
+                                       after_s=60)
     assert counts["cancelled"] == 1 and counts["rescued"] == 0
     row = await (await db.execute(
         "SELECT status FROM keelflow_jobs WHERE id=%s", (job_id,))).fetchone()
     assert row[0] == "cancelled"
+    # regression (soak): the owning step must settle in the same
+    # transaction — before the fix the run wedged in `running` with a
+    # `claimed` step forever, a no-silent-loss violation
+    run = await (await db.execute(
+        "SELECT status FROM keelflow_workflow_runs WHERE id=%s",
+        (ref.id,))).fetchone()
+    assert run[0] in ("failed", "cancelled", "done"), run[0]
+    step = await (await db.execute(
+        "SELECT status FROM keelflow_step_runs"
+        " WHERE job_id=%s", (job_id,))).fetchone()
+    assert step[0] == "cancelled", step[0]
     await session.close()
 
 

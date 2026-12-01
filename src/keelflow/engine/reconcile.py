@@ -145,6 +145,7 @@ RESCUE_AFTER_SECONDS = float(
 
 
 async def rescue_zombies_once(session, storage: Storage, kernel, *,
+                              registry=None,
                               after_s: float | None = None,
                               limit: int = 50) -> dict[str, int]:
     # accept either the raw client or the port adapter — supervision
@@ -192,7 +193,9 @@ async def rescue_zombies_once(session, storage: Storage, kernel, *,
         async with session.begin() as uow:
             cur = uow.native.cursor()
             if row[2]:
-                # honor the cancel instead of reviving the work
+                # honor the cancel instead of reviving the work — and
+                # settle the owning step in the same transaction, or the
+                # run wedges in `running` with a `claimed` step forever
                 await cur.execute(
                     """
                     UPDATE keelflow_jobs
@@ -203,6 +206,17 @@ async def rescue_zombies_once(session, storage: Storage, kernel, *,
                      WHERE id=%s AND status IN ('claimed','running')
                     """,
                     (rid,))
+                if cur.rowcount:
+                    await cur.execute(
+                        "SELECT id FROM keelflow_step_runs"
+                        " WHERE job_id=%s LIMIT 1", (rid,))
+                    sr = await cur.fetchone()
+                    if sr and registry is not None:
+                        from .workflow import on_job_finished
+                        from ..sdk.specs import JobStatus
+                        await on_job_finished(
+                            uow, storage, kernel, registry, rid,
+                            str(sr[0]), JobStatus.CANCELLED, {})
                 counts["cancelled"] += cur.rowcount or 0
                 log.warning("zombie job %s settled cancelled", rid)
                 continue
@@ -268,7 +282,7 @@ async def reconcile_dormant(
                 counts = await reconcile_dormant_once(
                     session, storage, registry, kernel)
                 zombies = await rescue_zombies_once(
-                    session, storage, kernel)
+                    session, storage, kernel, registry=registry)
                 if zombies["rescued"] or zombies["cancelled"]:
                     log.warning("zombie rescue: %s", zombies)
                 busy = any(counts[k] for k in
