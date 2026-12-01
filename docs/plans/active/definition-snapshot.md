@@ -120,6 +120,45 @@ consumes it.
    change. This is intentional — hybrid execution is worse than a loud
    failure — and matches the spec's existing fail-fast drift philosophy.
    Alpha-stage acceptable.
+10. **Drift failure keeps the normal trigger-callback contract.**
+    Drift terminalization goes through `_finish_run` like any other
+    failure: the run's configured `on_failed` transition fires on the
+    triggering entity in the same transaction. Callbacks resolve
+    through the *state machine* registry, not the workflow registry,
+    so a missing/edited workflow definition does not by itself break
+    the callback. (A missing state machine or failure-job type making
+    the callback raise is a pre-existing edge, out of scope.)
+    Validation must prove: drift-failed run with a trigger configured
+    → entity receives the `on_failed` transition.
+11. **Jobs already dispatched are not cancelled on drift.** Drift
+    terminalizes the run *record* — machine jobs already running
+    complete or fail naturally, and their completion settles the step
+    row but cannot advance the run further (`advance_run` no-ops on a
+    non-running run). Human/wait tasks parked in assignees' queues are
+    NOT recalled: they become orphaned completions visible in ops
+    views. No external effect is rolled back. Rationale: cancellation
+    is ownership- and side-effect-sensitive; silently killing in-flight
+    work is worse than a terminal run with completed leaf work. This
+    must be stated in the spec so operators understand what a
+    drift-failed run does and does not stop.
+12. **Resume semantics after drift: resume re-runs the drift check.**
+    No special rebase operation exists. `resume_run` on a drift-failed
+    run re-enters `advance_run`, which re-compares hashes: if the
+    definition was reverted (hash matches again — the legitimate
+    operator recovery path), the run proceeds; if it still differs,
+    the run fails again on the same diagnostic. This falls out of the
+    design naturally but must be tested explicitly, because silent
+    immediate re-failure without explanation would confuse operators.
+13. **Run-detail API exposes the snapshot.** `WorkflowService.get_run`
+    must source step structure (`needs`, and future guard/input
+    display fields) from the snapshot when present, falling back to
+    the live registry only for NULL-snapshot legacy runs. The response
+    includes `structure_source` — `"as-run"` | `"current-fallback"` |
+    `"unavailable"` (NULL snapshot AND the registry definition is
+    missing). `MonitoringService.get_run` passes the new columns
+    through (its `SELECT *` already does) — verify, don't assume.
+    Consumers never reconstruct structure by joining step_runs with
+    the live registry themselves.
 
 ## Scope
 
@@ -173,8 +212,9 @@ concern, not needed for FlowUI execution graphs of workflows).
 
 - 2026-12-01: direction A (per-run snapshot) chosen over read-time merge
   and over full definition versioning (user decision).
-- 2026-12-01: snapshot = full definition as-loaded, not a curated
-  visualization-only subset.
+- 2026-12-01: snapshot = data projection of `WorkflowDefinition`
+  fields as-loaded, not a curated visualization-only subset
+  (wording corrected after the scope decision below).
 - 2026-12-01: companion semantic drift hash implemented together with
   the snapshot (shares one serializer — splitting would write it twice).
 - 2026-12-01: run-detail visibility of definition structure accepted and
@@ -190,6 +230,15 @@ concern, not needed for FlowUI execution graphs of workflows).
 - 2026-12-01 (user-confirmed): hash input excludes envelope metadata;
   canonical format changes are explicit breaking changes, no silent
   migration; handler code is outside drift coverage.
+- 2026-12-01: drift failure keeps the normal trigger-callback path —
+  no special casing; missing state machine is a pre-existing edge.
+- 2026-12-01: in-flight jobs are not cancelled on drift; parked
+  human/wait tasks become orphaned completions; stated in spec.
+- 2026-12-01: no rebase operation; resume re-runs the drift check,
+  making "revert the definition" the operator recovery path.
+- 2026-12-01: run-detail API owns structure sourcing
+  (`structure_source` as-run/current-fallback/unavailable); consumers
+  never merge step_runs with the live registry themselves.
 
 ## Validation
 
@@ -205,10 +254,26 @@ concern, not needed for FlowUI execution graphs of workflows).
 - Positive (bug fix): definition removed from the registry entirely →
   next advance terminalizes the run failed with "definition no longer
   registered" diagnostic instead of redelivering forever.
+- Positive (callback contract): drift-failed run with a workflow
+  trigger configured → the entity receives the `on_failed` transition
+  in the same terminalization.
+- Positive (resume recovery): drift-failed run, definition reverted
+  to the original document (hash matches again) → `resume_run`
+  proceeds and the run advances.
+- Negative (resume re-fail): drift-failed run, definition still
+  diverged → `resume_run` re-fails with the drift diagnostic, no
+  silent loop.
+- Negative (dispatch containment): drift detected with a machine job
+  in flight → the job completes naturally, its step settles, but no
+  further step is dispatched.
 - Negative: unrelated registry additions (new workflow definitions)
   do not affect in-flight runs; unedited definitions never false-positive.
 - Negative: a job-type retry-policy change does NOT drift-fail
   in-flight runs (out of snapshot scope — documented behavior).
 - NULL-legacy: a run row with NULL snapshot/hash uses step-set comparison
-  and displays with the not-as-run flag path.
+  and displays with `structure_source = "current-fallback"`; when the
+  registry definition is also missing the response reports
+  `"unavailable"` instead of raising.
+- API contract: `get_run` for a snapshotted run returns step `needs`
+  from the snapshot even after the registry definition is edited.
 - Full pytest suite passes.
