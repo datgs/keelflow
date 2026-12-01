@@ -86,6 +86,27 @@ verified migration guarantee.
 | DB connectivity lost (worker idle) | claim/maintenance loops drop the dead conn and reconnect; `run_worker` supervision replaces a dead chancy worker | none |
 | Native `stop()` during a long handler | claiming stops; leases renew while draining. If the handler remains after timeout plus cancellation grace, `stop()` returns `False` and retains worker ownership and resources; retry stop later | keep the worker alive while it owns handlers |
 | Chancy worker loses a connection or abandons a pre-dispatch claim | behavior depends on Chancy recovery; no bounded engine claim accounting or stale-claim fence is promised | supervise/restart and inspect job state |
+
+
+### Deployment contracts proven in soak testing
+
+- **One kernel fleet, one registry.** Every worker in a kernel fleet
+  must register every machine job type in play. Zombie rescue and
+  re-dispatch are kernel-local: a fleet missing a type fails it
+  permanently (`unregistered job type`) and the rescue loop revives it
+  noisily every `KEELFLOW_RESCUE_AFTER_SECONDS` — bounded, visible, but
+  wasteful. Demo setups with per-app kernel prefixes are exempt only
+  because each app owns its types end-to-end.
+- **Run schema migration before workers at scale.** `init-db` /
+  `upgrade-db` is serialized internally (advisory lock), but DDL still
+  takes exclusive table locks on live tables. Booting many workers
+  against an unmigrated hot database serializes their startups behind
+  index builds and starves traffic behind the lock queue. Migrate
+  first, then scale workers — same rule as any DDL in production.
+- **Set `idle_in_transaction_session_timeout`** on the database
+  (production checklist §18). A wedged client holds row locks
+  indefinitely otherwise.
+
 | Kernel job dies past retry while its engine row sits claimed/running | the rescue sweep returns the row to queued and re-dispatches after the threshold (`KEELFLOW_RESCUE_AFTER_SECONDS`, default 600s); at-least-once duplicate execution is possible in the adoption race — handlers must stay idempotent | none (automatic); the threshold is the liveness assumption |
 | Database fully down (container stopped) then back | every supervised loop drops its dead session and reconnects (scheduler, reconcile sweep, rescue); kernel queues recover in-flight jobs; drivers of a real application reconnect | none — verified in the resilience drill: 75min run, multiple full outages, work resumed with zero stuck rows |
 | Entire worker fleet down for minutes, then back | queued work waits visibly in the backlog; zombie jobs are rescued automatically; in-flight work re-executes (at-least-once — handlers idempotent) | none |

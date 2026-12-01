@@ -141,10 +141,19 @@ async def _drive_import(dsn, env, spec, rnd, stats):
     wc = await _conn(dsn)
     await wc.execute("SET lock_timeout = '10s'")
     try:
-        async with wc.transaction(), wc.cursor() as cur:
-            ref = await env["wf"].start("imp.import@v1",
-                                        {"import_id": iid}, OPS_CTX, cur)
-        run_id = str(ref.id)
+        existing = await (await rc.execute(
+            "SELECT id FROM keelflow_workflow_runs"
+            " WHERE workflow='imp.import@v1'"
+            "   AND inputs->>'import_id'=%s"
+            " ORDER BY created_at DESC LIMIT 1", (str(iid),))
+        ).fetchone()
+        if existing:
+            run_id = str(existing["id"])
+        else:
+            async with wc.transaction(), wc.cursor() as cur:
+                ref = await env["wf"].start("imp.import@v1",
+                                            {"import_id": iid}, OPS_CTX, cur)
+            run_id = str(ref.id)
         outcome["run_id"] = run_id
         resolved: set[str] = set()
         t0 = time.monotonic()
@@ -160,7 +169,7 @@ async def _drive_import(dsn, env, spec, rnd, stats):
             tasks = await (await rc.execute(
                 "SELECT s.step_id, s.job_id, j.type FROM keelflow_step_runs s"
                 " JOIN keelflow_jobs j ON j.id = s.job_id"
-                " WHERE s.run_id=%s AND s.status='blocked'"
+                " WHERE s.run_id=%s AND s.status='waiting'"
                 "   AND j.type LIKE 'human.%%'", (run_id,))).fetchall()
             for t in tasks:
                 jid = str(t["job_id"])
@@ -176,6 +185,7 @@ async def _drive_import(dsn, env, spec, rnd, stats):
                     else:  # approve step: reject a share of imports
                         result = {"decision": "reject"
                                   if rnd.random() < 0.2 else "approve"}
+                    await env["human"].claim(wc, jid, ACTOR, roles=ALL_ROLES)
                     await env["human"].complete(
                         wc, jid, ACTOR, result, roles=ALL_ROLES)
                     resolved.add(jid)
@@ -196,7 +206,7 @@ async def _drive_import(dsn, env, spec, rnd, stats):
             archived = await (await rc.execute(
                 "SELECT count(*) n FROM keelflow_row_archive"
                 " WHERE job_id=%s", (v["job_id"],))).fetchone()
-            if live.get("processing", 0) or live.get("pending", 0):
+            if live.get("running", 0) or live.get("queued", 0):
                 outcome["anomalies"].append(
                     f"stranded rows {live}")
             total = archived["n"] + live.get("failed", 0)
@@ -255,8 +265,15 @@ async def _drive_invoice(dsn, env, spec, rnd, stats):
     ent = EntityRef(type="invoice", id=no)
     try:
         try:
-            async with wc.transaction(), wc.cursor() as cur:
-                await env["sm"].transition(ent, "submit", FIN_CTX, cur)
+            cur_state = await (await rc.execute(
+                "SELECT state FROM keelflow_entity_state"
+                " WHERE entity_type='invoice' AND entity_id=%s",
+                (no,))).fetchone()
+            if cur_state is None or cur_state["state"] == "draft":
+                async with wc.transaction(), wc.cursor() as cur:
+                    await env["sm"].transition(ent, "submit", FIN_CTX, cur)
+            # else: re-entry after an infra crash — the submit already
+            # committed; adopt the entity as-is and drive it forward
         except Exception as exc:  # noqa: BLE001
             outcome["status"] = "submit_failed"
             outcome["anomalies"].append(f"submit {exc!r}")
@@ -279,13 +296,16 @@ async def _drive_invoice(dsn, env, spec, rnd, stats):
             # resolve this invoice's blocked human tasks
             tasks = await (await rc.execute(
                 "SELECT j.id, j.type FROM keelflow_jobs j"
-                " WHERE j.status IN ('pending','blocked')"
+                " WHERE j.status IN ('waiting','claimed')"
                 "   AND j.type LIKE 'human.%%'"
                 "   AND j.payload->>'entity_id'=%s",
                 (no,))).fetchall()
             for t in tasks:
                 try:
                     if t["type"] == "human.review@v1":
+                        await env["human"].claim(
+                            wc, str(t["id"]), Actor.user("u-fin"),
+                            roles=ALL_ROLES)
                         await env["human"].complete_and_transition(
                             wc, str(t["id"]), Actor.user("u-fin"),
                             "approve", FIN_CTX, roles=ALL_ROLES)
@@ -294,6 +314,9 @@ async def _drive_invoice(dsn, env, spec, rnd, stats):
                                     if (t["type"] == "human.gl_check@v1"
                                         and rnd.random() < 0.1)
                                     else "approve")
+                        await env["human"].claim(
+                            wc, str(t["id"]), Actor.user("u-gl"),
+                            roles=ALL_ROLES)
                         await env["human"].complete(
                             wc, str(t["id"]), Actor.user("u-gl"),
                             {"decision": decision}, roles=ALL_ROLES)
@@ -339,7 +362,7 @@ async def _drive_invoice(dsn, env, spec, rnd, stats):
                     time.monotonic() - t0 > rnd.uniform(2, 6):
                 job = await (await rc.execute(
                     "SELECT j.id FROM keelflow_jobs j"
-                    " WHERE j.status IN ('pending','claimed','running')"
+                    " WHERE j.status IN ('queued','claimed','running')"
                     "   AND j.type NOT LIKE 'human.%%'"
                     " ORDER BY j.created_at DESC LIMIT 1")).fetchone()
                 if job:
@@ -419,10 +442,21 @@ async def _drive_supplier(dsn, env, spec, rnd, stats):
     resolved_waits: set[str] = set()
     resumed = 0
     try:
-        async with wc.transaction(), wc.cursor() as cur:
-            ref = await env["wf"].start("sup.onboard@v1",
-                                        {"supplier_id": sid}, OPS_CTX, cur)
-        run_id = str(ref.id)
+        # re-entry tolerant: an infra-crashed first attempt may already
+        # have started the run — adopt it instead of starting a duplicate
+        existing = await (await rc.execute(
+            "SELECT id FROM keelflow_workflow_runs"
+            " WHERE workflow='sup.onboard@v1'"
+            "   AND inputs->>'supplier_id'=%s"
+            " ORDER BY created_at DESC LIMIT 1", (str(sid),))
+        ).fetchone()
+        if existing:
+            run_id = str(existing["id"])
+        else:
+            async with wc.transaction(), wc.cursor() as cur:
+                ref = await env["wf"].start("sup.onboard@v1",
+                                            {"supplier_id": sid}, OPS_CTX, cur)
+            run_id = str(ref.id)
         outcome["run_id"] = run_id
         t0 = time.monotonic()
         while True:
@@ -453,7 +487,7 @@ async def _drive_supplier(dsn, env, spec, rnd, stats):
                 "SELECT j.id FROM keelflow_jobs j"
                 " JOIN keelflow_step_runs sr ON sr.job_id = j.id"
                 " WHERE sr.run_id=%s AND j.type='wait.bank_verify@v1'"
-                "   AND j.status IN ('pending','claimed')",
+                "   AND j.status IN ('waiting','claimed')",
                 (run_id,))).fetchall()
             for job in waits:
                 jid = str(job["id"])
@@ -477,10 +511,12 @@ async def _drive_supplier(dsn, env, spec, rnd, stats):
             tasks = await (await rc.execute(
                 "SELECT s.job_id FROM keelflow_step_runs s"
                 " JOIN keelflow_jobs j ON j.id = s.job_id"
-                " WHERE s.run_id=%s AND s.status='blocked'"
+                " WHERE s.run_id=%s AND s.status='waiting'"
                 "   AND j.type LIKE 'human.%%'", (run_id,))).fetchall()
             for t in tasks:
                 try:
+                    await env["human"].claim(
+                        wc, str(t["job_id"]), ACTOR, roles=ALL_ROLES)
                     await env["human"].complete(
                         wc, str(t["job_id"]), ACTOR,
                         {"decision": "approve"}, roles=ALL_ROLES)
@@ -538,7 +574,7 @@ async def _chaos(dsn, env, rnd, stats, deadline):
             await asyncio.sleep(rnd.uniform(25, 60))
             job = await (await conn.execute(
                 "SELECT id, status FROM keelflow_jobs"
-                " WHERE status IN ('pending','claimed','running')"
+                " WHERE status IN ('queued','claimed','running')"
                 "   AND type NOT LIKE 'human.%%'"
                 "   AND type NOT LIKE 'wait.%%'"
                 " ORDER BY status='running' DESC, random() LIMIT 1")).fetchone()
@@ -660,8 +696,10 @@ async def _pool(dsn, env, specs_iter, make_task, concurrency, deadline,
                 log(f"spec gen failed: {exc!r}")
                 await asyncio.sleep(1)
                 continue
-            drivers.add(asyncio.create_task(
-                make_task(dsn, env, spec, rnd, stats)))
+            task = asyncio.create_task(
+                make_task(dsn, env, spec, rnd, stats))
+            task._keelflow_spec = spec
+            drivers.add(task)
         done = {t for t in drivers if t.done()}
         for t in done:
             drivers.discard(t)
@@ -688,14 +726,15 @@ async def _pool(dsn, env, specs_iter, make_task, concurrency, deadline,
         while crashed and len(drivers) < concurrency and \
                 time.monotonic() < deadline:
             mk, spec, r = crashed.pop()
-            try:
-                new_spec = await specs_iter()
-            except Exception as exc:  # noqa: BLE001
-                log(f"spec regen failed: {exc!r}")
-                await asyncio.sleep(1)
+            if spec is None:
                 continue
-            drivers.add(asyncio.create_task(mk(dsn, env, new_spec, r,
-                                               stats)))
+            # resume the SAME entity: drivers are re-entry tolerant —
+            # they adopt existing entity/run state instead of
+            # re-creating. Creating a new entity here would orphan the
+            # manifested one (oracle violation, false positive).
+            task = asyncio.create_task(mk(dsn, env, spec, r, stats))
+            task._keelflow_spec = spec
+            drivers.add(task)
         await asyncio.sleep(0.5)
 
 
@@ -954,6 +993,9 @@ async def main_async(args) -> int:
                                     else:
                                         result = {"decision": decision}
                                     async with hc.transaction():
+                                        await env["human"].claim(
+                                            hc, str(t["id"]), ACTOR,
+                                            roles=ALL_ROLES)
                                         await env["human"].complete(
                                             hc, str(t["id"]), ACTOR,
                                             result, roles=ALL_ROLES)
@@ -1029,7 +1071,7 @@ async def main_async(args) -> int:
                 try:
                     live = await (await drain_conn.execute(
                         "SELECT count(*) AS n FROM keelflow_jobs"
-                        " WHERE status IN ('pending','claimed','running')"
+                        " WHERE status IN ('queued','claimed','running')"
                         "   AND type NOT LIKE 'human.%%'")).fetchone()
                     if live["n"] == 0:
                         break
