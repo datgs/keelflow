@@ -689,3 +689,34 @@ follow-up. Silent bypass is not an acceptable third option.
 ## Result
 
 (to fill after implementation)
+
+## Result
+
+Completed 2026-12-02. Full test suite green (359 passed, 1 skipped,
+`--kernel=native`) after implementation and two soak-driven hardening
+follow-ups. Evidence:
+
+- `tests/test_schema_spec_guard.py` — per-table live-CHECK-vs-spec-01
+  enum guard (positive + negative proof) plus init-db/upgrade-db
+  convergence.
+- `tests/test_alembic_upgrade.py` — upgrade rehearsal from revision
+  0006 with per-entity rewrite probes (human/wait jobs → waiting,
+  machine jobs → queued, step blocked → waiting, chunk/row pending →
+  queued, row processing → running) and legacy-status rejection
+  negative proofs. Revision 0001 frozen at the pre-rename DDL so
+  rehearsal exercises tightening migrations for real.
+- `tests/test_human_sm.py` — strict completion contract
+  negative/positive proofs + human cancel ownership boundaries.
+- Examples migrated to the sanctioned claim+complete composition;
+  invoice_flow posting_fix rewritten off raw engine-table writes.
+- Soak validation (multi-hour, all 5 apps + 3-flow stress driver +
+  chaos): invoice oracle 100% clean in the final run; remaining
+  violations traced to a pre-existing rescue-cancel step-advancement
+  bug (fixed in 03ef4ce) and soak-infra artifacts (cross-kernel
+  registries, startup connection flood), both documented in
+  docs/reliability.md deployment contracts.
+- Incidental reliability findings fixed along the way: schema-migration
+  lock pileup (advisory-lock serialization in schema.py) and
+  idle-in-transaction zombie hazard (documented server-side
+  mitigation).
+
