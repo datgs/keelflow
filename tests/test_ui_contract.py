@@ -361,10 +361,9 @@ async def test_entity_search_and_detail(env, db):
 @pytest.mark.asyncio
 async def test_entity_detail_history_and_runs(env, db):
     """Entity detail carries paginated audit history + linked runs."""
+    from keelflow.engine.audit import PostgresAuditService
     from keelflow.engine.statemachine import EngineStateMachineService
     from keelflow.sdk import EntityRef, WorkflowTriggerSpec
-
-    from keelflow.engine.audit import PostgresAuditService
 
     env["reg"].register_permission("inv.go")
     sm = EngineStateMachineService(env["reg"], env["kernel"],
