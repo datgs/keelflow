@@ -5,9 +5,9 @@ Date: 2026-12-01
 ## Status
 
 Active — ready for implementation. Self-contained: no conversation context
-required. Coordinates with, but does not depend on, the status vocabulary
-rename plan (`status-vocabulary-semantics.md`) — status names in this
-document use the NEW target vocabulary where relevant.
+required. The status vocabulary rename plan
+(`status-vocabulary-semantics.md`) is COMPLETED — status names in this
+document use the new canonical vocabulary where relevant.
 
 ## Outcome
 
@@ -65,10 +65,13 @@ consumes it.
    type's retry is a code deploy affecting every workflow that uses it.
    The critical drift cases (guard edits, input rewiring) live inside
    `WorkflowDefinition` and are fully covered. Consequence, stated in
-   the spec: job-type retry/timeout behavior resolves against the
-   *current* registry at dispatch time, not the snapshot — which is
-   usually desirable (a retry-policy fix applies to upcoming retries of
-   in-flight runs).
+   the spec: job-type configuration is outside the hash, so changes
+   apply to in-flight runs — but HOW they apply is per-field, not
+   wholesale: retry resolution is split between enqueue-frozen budget
+   and live-registry backoff (decision 15), and timeout applies from
+   the job-type spec current at dispatch time (read per-execution in
+   the worker). None of this is frozen by the snapshot — which is
+   usually desirable (a policy fix reaches in-flight work).
 3. **Snapshot is a document projection, not a Python-object
    serialization.** Two fields are excluded because they are runtime
    objects, not portable data: `inputs_schema` (a Pydantic class) and
@@ -262,6 +265,19 @@ consumes it.
       entity_type/entity_id). This is required for the dedup check
       and independently valuable: today the human receiving the fix
       task has no durable link back to the run they must resume.
+    - Payload-schema compatibility is part of the contract. Verified
+      behavior: the worker validates every job payload against the
+      type's `input_schema` before invoking the handler
+      (`worker.py:233-251`), and Pydantic's default IGNORES undeclared
+      extra fields — so with the permissive schemas used in the test
+      suite (`class P(BaseModel): pass`), `run_id` would be silently
+      stripped at validation and never reach the handler even though
+      nothing errors. With a strict schema (`extra="forbid"`), the
+      task would fail outright. Rule: failure-task job types must
+      declare the payload fields they consume (`entity_type`,
+      `entity_id`, `run_id`) in their input schema; tests in this
+      plan must prove the handler actually RECEIVES `run_id`, not
+      merely that the job row carries it.
     - Atomicity needs no new mechanism: same-run terminalizations
       are serialized by the existing `FOR UPDATE` run-row lock in
       `advance_run`, so two transactions cannot concurrently spawn
@@ -376,7 +392,9 @@ concern, not needed for FlowUI execution graphs of workflows).
   after review rejected per-entity dedup — same-run re-failures
   never spam; distinct incidents stay visible; payload gains
   run_id; atomicity rides the existing run-row lock; auto-close
-  on success is a documented non-goal.
+  on success is a documented non-goal. Failure-task schemas must
+  declare run_id — Pydantic's default strips undeclared fields
+  silently, so delivery to the handler must be tested end-to-end.
 
 ## Validation
 
@@ -419,6 +437,11 @@ concern, not needed for FlowUI execution graphs of workflows).
   definition → run re-fails, entity coherent, and the fix-task
   count is STILL one. After the task is completed, a re-failure
   spawns a new task (recurrence visible).
+- Positive (run_id reaches the handler): the failure-task handler
+  of a conforming type receives `run_id` in its validated payload
+  (guards against Pydantic silently stripping undeclared extras);
+  a strict-schema type missing the declaration fails loudly at
+  validation rather than silently losing the link.
 - Positive (incident separation): two DIFFERENT runs of the same
   entity both fail → two fix tasks exist (distinct incidents stay
   visible). A recovered run followed by a NEW failure on the same
