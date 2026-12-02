@@ -12,6 +12,7 @@ Covers per flow-ui plan T1 acceptance:
 """
 from __future__ import annotations
 
+import json
 import os
 
 import psycopg
@@ -408,3 +409,140 @@ async def test_entity_detail_history_and_runs(env, db):
             cur, "invoice", "INV-H1", limit=1)
     assert len(page["items"]) == 1
     assert isinstance(page["items"][0]["id"], int)
+
+
+@pytest.mark.asyncio
+async def test_display_config_flows_through_run_detail(env, db):
+    """T7 acceptance, end-to-end: a display config for a step type
+    changes the series the contract emits — type, label, params, pin
+    order, hide — through get_run_detail, not just at validation."""
+    env["reg"].register_workflow(WorkflowDefinition(
+        name="wf.disp@v1",
+        steps=(StepSpec(id="a", type="t.ok@v1",
+                        input={"x": 1}),)))
+    ref = await _start_run(env, "wf.disp@v1", {"inv": "INV-D1"})
+    display = {
+        "t.ok@v1": {
+            "input": {
+                "hide": ["internal"],
+                "pinned": ["amount"],
+                "entries": {
+                    "amount": {"type": "currency", "label": "Total",
+                               "params": {"currency": "USD"}},
+                },
+            },
+            "output": {
+                "entries": {"n": {"type": "number",
+                                  "params": {"decimals": 2}}},
+            },
+        },
+    }
+    contract = UiContractService(env["reg"], PostgresStorage(DSN),
+                                 display_configs=display)
+    # simulate a dispatched step by hand: insert payload-bearing job is
+    # complex — instead verify against the OUTPUT series which reads
+    # step outputs directly. Seed outputs onto the step row.
+    await db.execute(
+        "UPDATE keelflow_step_runs SET outputs=%s::jsonb"
+        " WHERE run_id=%s AND step_id='a'",
+        (json.dumps({"n": 3.14159, "note": "plain"}), ref.id))
+    async with await _conn() as conn, conn.cursor() as cur:
+        detail = await contract.get_run_detail(cur, ref.id)
+    step = detail.steps[0]
+    out = {e.key: e for e in step.output_series}
+    assert out["n"].type == "number"
+    assert out["n"].params == {"decimals": 2}
+    # unconfigured keys still infer from shape
+    assert out["note"].type == "text"
+
+
+@pytest.mark.asyncio
+async def test_display_config_input_series_hide_and_pin(env, db):
+    """Input series (job payload) honors hide + pinned ordering through
+    the same pipeline."""
+    env["reg"].register_workflow(WorkflowDefinition(
+        name="wf.dinp@v1",
+        steps=(StepSpec(id="a", type="t.ok@v1",
+                        input={"x": 1}),)))
+    ref = await _start_run(env, "wf.dinp@v1", {})
+    display = {
+        "t.ok@v1": {
+            "input": {
+                "hide": ["secret"],
+                "pinned": ["important"],
+                "entries": {"important": {"label": "Key field"}},
+            },
+        },
+    }
+    contract = UiContractService(env["reg"], PostgresStorage(DSN),
+                                 display_configs=display)
+    # fabricate the dispatched job payload: the contract reads it via
+    # job_load when a job_id exists — simulate by direct update.
+    row = await (await db.execute(
+        "SELECT job_id FROM keelflow_step_runs WHERE run_id=%s AND step_id='a'",
+        (ref.id,))).fetchone()
+    if row and row[0]:
+        await db.execute(
+            "UPDATE keelflow_jobs SET payload=%s::jsonb WHERE id=%s",
+            (json.dumps({"important": 1, "other": 2, "secret": 3}), row[0]))
+    async with await _conn() as conn, conn.cursor() as cur:
+        detail = await contract.get_run_detail(cur, ref.id)
+    step = detail.steps[0]
+    keys = [e.key for e in step.input_series]
+    # machine steps dispatch synchronously at start() — the input
+    # series must be populated; an empty series here means the payload
+    # plumbing broke, and vacuously passing is not acceptable.
+    assert keys, "step input series empty — payload plumbing broken"
+    assert "secret" not in keys
+    assert keys[0] == "important"  # pinned first
+    assert step.input_series[0].label == "Key field"
+
+
+@pytest.mark.asyncio
+async def test_entity_history_multi_page_chain(env, db):
+    """History pagination: the after_id chain walks the full audit
+    trail exactly once, no overlap, no loss."""
+    from keelflow.engine.audit import PostgresAuditService
+    from keelflow.engine.statemachine import EngineStateMachineService
+    from keelflow.sdk import AuditEvent, EntityRef
+
+    env["reg"].register_permission("inv.go")
+    sm = EngineStateMachineService(env["reg"], env["kernel"],
+                                   audit=PostgresAuditService())
+    await sm.ensure_schema(db)
+    env["reg"].register_state_machine(StateMachineDefinition(
+        name="invoice@v1", entity="invoice",
+        states=("draft", "posted"),
+        transitions=(TransitionSpec("draft", "posted", "post",
+                                    guard={"permission": "inv.go"}),),
+        initial="draft"))
+    audit = PostgresAuditService()
+    ctx = JobContext(actor=Actor.user("u1"),
+                     permissions=frozenset({"inv.go"}))
+    entity = EntityRef(type="invoice", id="INV-PAGE")
+    async with (
+        await _conn(autocommit=False) as conn,
+        conn.transaction(),
+        conn.cursor() as cur,
+    ):
+        await sm.transition(entity, "post", ctx, cur)
+        # add extra audit rows so pagination has something to chew
+        for i in range(5):
+            await audit.record(AuditEvent(
+                actor=Actor.user("u1"), action=f"note.{i}",
+                entity=entity), cur)
+    contract = env["contract"]
+    seen: list[int] = []
+    after = None
+    async with await _conn() as conn, conn.cursor() as cur:
+        for _ in range(20):  # termination guard
+            page = await contract.entity_history_page(
+                cur, "invoice", "INV-PAGE", limit=2, after_id=after)
+            seen.extend(h["id"] for h in page["items"])
+            after = page["next_cursor"]
+            if after is None or not page["items"]:
+                break
+    assert len(seen) >= 6  # transition audit + 5 notes
+    assert len(seen) == len(set(seen)), "pagination overlapped"
+    # newest-first ordering preserved across pages
+    assert seen == sorted(seen, reverse=True)
