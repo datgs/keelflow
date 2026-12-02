@@ -1,0 +1,6 @@
+metadata:
+  entries:
+    outstanding:
+      type: currency
+      params: {currency: USD}
+      pinned: true

@@ -13,3 +13,6 @@ build/
 .spikes/stress_demo/*.log
 .spikes/stress_demo/*.jsonl
 .spikes/stress_demo/stress-*-report.json
+src/keelflow-ui/node_modules/
+src/keelflow/ui/static/assets/
+src/keelflow/ui/static/index.html

@@ -1,0 +1,19 @@
+# Display config for the ledger-posting step (spec/09). AI/human authored;
+# validated at `keelflow serve --definitions-dir` startup.
+input:
+  entries:
+    invoice_no:
+      type: code
+      pinned: true
+    amount:
+      type: currency
+      label: Invoice amount
+      params: {currency: USD}
+      pinned: true
+    due_at:
+      type: datetime
+      params: {format: date}
+output:
+  entries:
+    journal_ref: {type: code, pinned: true}
+    posted_at: {type: datetime}
