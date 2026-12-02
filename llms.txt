@@ -1,0 +1,84 @@
+# keelflow — AI adopter entry point
+
+> keelflow is a Postgres-native durable workflow engine for Python
+> (jobs, DAG workflows, human tasks, entity state machines, bulk
+> processing). This file routes you to the smallest correct reading set
+> for your task. **Do not read files that are not on your route** — the
+> repository contains engine internals you do not need for adoption.
+
+## Start here
+
+1. Read this file fully. It is small.
+2. Follow exactly ONE route below for your current task.
+3. Before writing any YAML or API call, validate your plan against the
+   use-case decision guide. Inventing configuration is the most common
+   adoption failure — every valid option is documented or fails loudly.
+
+The documentation ships INSIDE the package: after `pip install keelflow`,
+find it with:
+
+```python
+import pathlib, keelflow
+print(pathlib.Path(keelflow.__file__).parent / "adoption")
+```
+
+The same files live in the repository under `src/keelflow/adoption/` —
+one canonical copy, no duplicated docs.
+
+## Routes
+
+### Route A — "I want to evaluate whether keelflow fits my use case"
+
+1. `README.md` — what it is / isn't, honest limitations, feature matrix.
+2. `src/keelflow/adoption/decision-guide.md` — map your use case to the
+   right primitive.
+3. If it fits: go to Route B. If the "not supported" rows match your
+   need, stop — do not invent workarounds.
+
+### Route B — "I want to build my first workflow"
+
+1. `src/keelflow/adoption/quickstart.md` — install → define → run →
+   inspect. Copy-paste executable in a clean environment.
+2. `src/keelflow/adoption/decision-guide.md` — choose primitives for
+   your flow BEFORE writing YAML.
+3. `src/keelflow/adoption/reference.md` — ONLY the sections for the
+   primitives you chose.
+
+### Route C — "something failed / I need to operate it"
+
+1. `src/keelflow/adoption/recovery.md` — failure decision tree: job,
+   step, run, DLQ, definition drift.
+2. `src/keelflow/adoption/reference.md` §console — the operator console.
+
+### Route D — "I need exact contract details"
+
+- `spec/` — the normative contract (01 schema, 02 lifecycle, 03
+  workflow, 08/09 UI display). Read ONLY the file matching your
+  question.
+- `docs/guide.md` — the comprehensive user guide. Use the numbered
+  sections the decision guide points you to; do not read end-to-end.
+
+## Do NOT read unless implementing the engine itself
+
+- `src/keelflow/engine/` internals — adoption uses services from
+  `keelflow.engine.*` as documented, but the internals are not the API
+  contract.
+- `docs/plans/`, `docs/decisions/`, `AGENTS.md`, `docs/WORKFLOW.md` —
+  contributor working documents.
+- `examples/*/src/*/app.py` business logic beyond the wiring the
+  decision guide points at — demos prove behavior; they are not your
+  app's architecture.
+
+## Hard rules (learned from real adoption failures)
+
+- Never invent config keys: unknown display-config keys are silent
+  no-ops, unknown workflow keys fail at load. Validate early.
+- Values in payloads/outputs travel as JSONB — key insertion order does
+  not survive storage; never depend on it.
+- Money should travel as decimal strings or integer minor units; both
+  are first-class in the display pipeline.
+- Handlers may execute more than once (at-least-once delivery). External
+  side effects need provider idempotency keys.
+- YAML definitions are validated at load. A validation error is the
+  framework teaching you the correct shape — read it fully before
+  guessing again.

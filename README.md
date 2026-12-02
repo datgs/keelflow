@@ -239,6 +239,12 @@ uv run python examples/order_flow.py   # applies schema + runs a demo flow
 ```
 
 Full walkthrough of every feature: **[docs/guide.md](docs/guide.md)**.
+
+**Adopting keelflow with an AI agent?** Start at
+**[llms.txt](llms.txt)** — it routes agents (and humans) to the smallest
+correct reading set: quickstart, use-case decision guide, reference, and
+recovery paths. The same docs ship inside the package:
+`python -m keelflow.adoption` prints their installed location.
 Demo apps:
 [examples/invoice_flow](examples/invoice_flow/) (SM + human tasks + DAG
 + failure paths),
