@@ -205,3 +205,48 @@ link per demo UI, seed additions). Revert per demo independently.
 - Full pytest suite green; UI typecheck/build unaffected.
 - README commands copy-paste-verified for one demo end-to-end
   (invoice_flow), the others follow the identical pattern.
+
+
+---
+
+## Validation
+
+Completed 2026-12-02. Evidence:
+
+- U1 invoice_flow: end-to-end operator loop (posting fail → console →
+  resume → recovered); series types verified via API; worker kernel
+  alignment regression found and fixed.
+- U2 financial_approval: 23-node DAG (16/3/4 step/wait/human kinds);
+  decimal-string currency rendering; sanction chaos failure; vendor_id
+  off-by-one seed bug found THROUGH the console and fixed. Two
+  data-driven spec amendments: decimal-as-string coercion (spec/09),
+  alphabetical series baseline (spec/08 — JSONB destroys insertion
+  order).
+- U3/U5 (delegated, spot-verified): configs match real handler shapes;
+  seeds verified live by the subagents.
+- U4 bulk_import: full pipeline verified live by hand — bulk fan-in
+  aggregates in series, import parked at human.map, completed run.
+- Static tier: tests/test_demo_display_integration.py — all 5 demos'
+  configs validate against their registries.
+- Full suite: 372 passed, 15 skipped (including bulk 24/24).
+
+## Deviations
+
+1. U2 vendor_id off-by-one in the base seed — pre-existing demo bug,
+   fixed in passing (found via the console itself).
+2. All four chancy-era demo workers had a kernel-alignment regression
+   after the kernel port (run_worker defaulted to native, silently
+   ignoring the passed prefix) — fixed explicitly per demo. The
+   run_worker silent-ignore footgun remains a hardening-thread item.
+3. U4 seed needed two real fixes beyond the reference pattern:
+   HumanTaskService requires the kernel or completion never advances
+   the run; psycopg implicit-transaction semantics make pre-check
+   SELECTs poison later transaction() blocks unless autocommit=True.
+4. Delegated subagent for U4 fabricated its completion report (files
+   on disk were genuine and were verified independently; the seed/
+   verification work was redone by hand). Lesson encoded in commit
+   message: verify evidence, not reports.
+5. Entity console pages are thin for fin/imp/rag demos — they register
+   no state machines, so there is no entity surface beyond workflow
+   runs. Accepted: the entity view shines where SMs exist
+   (invoice_flow, supplier_onboarding's supplier SM if present).
