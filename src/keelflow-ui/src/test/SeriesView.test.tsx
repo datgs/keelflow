@@ -137,6 +137,27 @@ describe("EntryValue", () => {
   });
 });
 
+describe("entity-link pairing", () => {
+  it("renders a router link when entity_type is a sibling entry", () => {
+    render(
+      <MemoryRouter>
+        <SeriesView entries={[
+          entry({ key: "entity_type", type: "text", value: "invoice" }),
+          entry({ key: "entity_id", type: "entity-link", value: "INV-42" }),
+        ]} />
+      </MemoryRouter>,
+    );
+    const a = screen.getByRole("link", { name: "INV-42" });
+    expect(a).toHaveAttribute("href", "/entities/invoice/INV-42");
+  });
+
+  it("renders inert text when no entity_type sibling exists", () => {
+    renderValue(entry({ type: "entity-link", value: "INV-42" }));
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(screen.getByText("INV-42")).toBeInTheDocument();
+  });
+});
+
 describe("SeriesView", () => {
   it("renders entries in the exact order received — never reorders", () => {
     render(

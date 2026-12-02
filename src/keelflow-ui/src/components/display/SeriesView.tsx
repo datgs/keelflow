@@ -114,7 +114,13 @@ function TableView({ value, params }: { value: unknown; params: Record<string, u
   );
 }
 
-export function EntryValue({ entry }: { entry: SeriesEntry }) {
+export function EntryValue({
+  entry,
+  siblings,
+}: {
+  entry: SeriesEntry;
+  siblings?: SeriesEntry[];
+}) {
   const { type, value, params } = entry;
 
   // null renders as an explicit empty marker — never a dropped entry
@@ -202,8 +208,25 @@ export function EntryValue({ entry }: { entry: SeriesEntry }) {
       );
     case "job-link":
       return <span className="font-mono text-xs">{String(value)}</span>;
-    case "entity-link":
-      return <span className="font-mono text-xs">{String(value)}</span>;
+    case "entity-link": {
+      // spec/08 §6: entity_type pairs from the same object when present —
+      // without it the value renders as inert text, never a broken link
+      const typeEntry = siblings?.find(
+        (s) => s.key.endsWith("entity_type") || s.key === "entity_type",
+      );
+      const etype = typeEntry?.value ?? "invoice";
+      if (!typeEntry) {
+        return <span className="font-mono text-xs">{String(value)}</span>;
+      }
+      return (
+        <Link
+          to={`/entities/${encodeURIComponent(String(etype))}/${encodeURIComponent(String(value))}`}
+          className="font-mono text-xs text-blue-600 underline decoration-dotted"
+        >
+          {String(value)}
+        </Link>
+      );
+    }
     case "code":
       return (
         <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">
@@ -257,7 +280,7 @@ export function SeriesView({ entries }: { entries: SeriesEntry[] }) {
             {e.pinned && <span className="ml-1 text-slate-300" title="pinned">★</span>}
           </dt>
           <dd className="mt-0.5 text-sm">
-            <EntryValue entry={e} />
+            <EntryValue entry={e} siblings={entries} />
           </dd>
         </div>
       ))}
