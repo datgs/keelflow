@@ -132,6 +132,15 @@ comment), converting demos to YAML definitions.
 - All changes are demo-scoped; engine untouched except where a demo
   reveals a real engine gap (report, don't patch silently).
 
+## Outcome
+
+**All tiers implemented.** R1 (blocks-adoption): 4/4 verified.
+R2 (copy-unsafe): 7/7 fixed incl. rag cross-run wiring refactor.
+R3: all demos on native kernel (decision resolved by evidence — no
+demo needed chancy-only features). R4: full verification green —
+42+5 demo tests on native, fresh-db seed proof, 378/15 engine suite.
+3 commits: R1, R2, R3+R4. No engine source touched.
+
 ## Validation
 
 - Each demo's own pytest suite green after its fixes.
