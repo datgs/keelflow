@@ -212,6 +212,31 @@ consumes it.
     accordingly: jobs dispatched from a since-deleted protection-key
     workflow defer rather than complete naturally. The deferral path
     must log loudly so the orphan is discoverable in ops views.
+17. **Resume ordering: entity back-transition BEFORE advance (bug fix
+    bundled).** Verified defect in current ordering: `resume_run`
+    calls `advance_run` at `workflow.py:186` BEFORE the entity
+    back-transition at `workflow.py:194-198`. Since `run_reopen`
+    resets `callback_state` to pending, any terminalization inside
+    that advance fires the trigger callback while the entity is
+    still in its failure state — and the failure-state→failure-state
+    transition does not exist in the state machine (e.g. `on_failed`
+    maps posting→posting_failed, but the entity already IS
+    posting_failed), so `_internal_transition` raises
+    (`statemachine.py:106-109`) and the whole resume UoW rolls back.
+    The same inversion hits the success path when a reverted run can
+    terminalize synchronously inside the resume's advance. Pinned
+    fix: inside the resume UoW, apply the entity back-transition
+    FIRST (failure state → in-progress state, e.g.
+    posting_failed→posting), THEN `run_reopen` + `advance_run`.
+    Consequences, both correct: if drift persists, the re-failure
+    fires `on_failed` from a valid posting state and the entity
+    returns to posting_failed coherently; if the run completes,
+    `on_succeeded` fires from posting as the SM defines. If no
+    back-action exists for the entity's actual state, resume fails
+    loudly before reopening anything — never silently skipping the
+    entity. This ordering fix is not drift-specific: it repairs the
+    same inversion for ordinary failure resumes and must be tested
+    for both.
 
 ## Scope
 
@@ -224,8 +249,10 @@ In scope:
 - `src/keelflow/engine/workflow.py` — snapshot capture in `start()`;
   hash comparison in `advance_run` replacing/extending step-set drift
   detection; shell-run `activate()` path consistency; `resume_run`
-  loosened for the empty-resumable drift case (decision 12);
-  `get_run` structure sourcing from the snapshot (decision 13).
+  loosened for the empty-resumable drift case (decision 12) AND
+  reordered so the entity back-transition precedes `advance_run`
+  (decision 17); `get_run` structure sourcing from the snapshot
+  (decision 13).
 - `spec/03-workflow.md` — update advance safety rules: semantic drift
   definition, hash comparison, NULL-legacy behavior; visibility note.
 - `spec/01-schema.md` — new columns documentation.
@@ -303,6 +330,10 @@ concern, not needed for FlowUI execution graphs of workflows).
 - 2026-12-01: protected job with missing workflow definition defers
   under the existing hook-error rule — no new terminal semantics;
   decision 11's natural-completion promise narrowed accordingly.
+- 2026-12-01: resume ordering inverted — entity back-transition
+  before advance; verified defect affecting both drift re-fail and
+  synchronous completion paths, bundled as a bug fix with regression
+  coverage.
 
 ## Validation
 
@@ -326,6 +357,19 @@ concern, not needed for FlowUI execution graphs of workflows).
   `resume_run` reopens and advances; run completes → entity receives
   the final outcome transition exactly once, with no double
   transition and no rollback of the intermediate failure state.
+  Includes the synchronous-completion variant: the reverted run
+  terminalizes inside the resume's own `advance_run` call, proving
+  the back-transition-before-advance ordering.
+- Positive (triggered re-fail coherence): triggered run drifts →
+  `on_failed` fires; definition still diverged → `resume_run`
+  re-fails the run AND the entity returns to its failure state
+  coherently (the re-fired `on_failed` succeeds because the
+  back-transition already moved the entity back to the in-progress
+  state); the resume UoW commits rather than rolling back on the
+  missing-transition error.
+- Positive (ordering regression, non-drift): ordinary step-failure
+  resume on a triggered run whose retry completes synchronously →
+  entity ends in the success state, no missing-transition rollback.
 - Positive (resume recovery): pure drift-failed run (no failed
   steps), definition reverted to the original document (hash matches
   again) → `resume_run` no longer raises "no resumable step", the
