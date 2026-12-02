@@ -64,6 +64,40 @@ uv run --package keelflow-demo-import \
 Open http://127.0.0.1:8002/?as=u-ops1 → **generate sample.csv**
 (250 rows, ~8% intentionally bad) → start import.
 
+
+## Operator console
+
+The app UI is the business-persona surface (upload, mapping, approval,
+progress bars, error CSV). The operator surface is the standalone
+console:
+
+```bash
+# one-time: drive real imports into operator-interesting states
+# (worker must be running — the seed drives human steps while the
+# bulk passes chunk in the background)
+uv run --package keelflow-demo-import python -m bulk_import.seed_console
+
+keelflow serve \
+  --registry bulk_import.registry:build_registry \
+  --definitions-dir examples/bulk_import/definitions \
+  --dsn "$KEELFLOW_DSN" \
+  --kernel chancy --prefix keelflow_kernel_imp_ \
+  --port 8420
+```
+
+→ http://localhost:8420 — no auth, localhost/ops-network only.
+
+What to look at:
+
+- **Runs** — one import parked at `human.map` (waiting human step,
+  import id pinned in its input series); one completed end-to-end.
+- The `validate`/`process` step series render the engine's bulk
+  fan-in aggregates (`rows_total`/`rows_done`/`rows_failed`/
+  `row_disposition` badge). Per-row errors are deliberately NOT in
+  step outputs — they live in `keelflow_row_status` and the demo UI's
+  error CSV (bounded console payload rule; display renders what the
+  payload carries, never reshapes).
+
 ## Actors (`?as=`)
 
 | id | role | can | workflow step |

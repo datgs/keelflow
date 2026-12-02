@@ -55,6 +55,8 @@
   <strong>keelflow</strong>
   <a href="/?as={{ nav['as'] }}">{{ t('nav.suppliers') }}</a>
   <a href="/inbox?as={{ nav['as'] }}">{{ t('nav.inbox') }}</a>
+  <a href="{{ console_url }}" target="_blank" rel="noreferrer"
+     title="operator console — runs, graphs, engine state">console ↗</a>
   <select aria-label="language" style="font:inherit"
           onchange="const q=new URLSearchParams(location.search);q.set('lang',this.value);location.search='?'+q.toString()">
     {% for l in locales %}

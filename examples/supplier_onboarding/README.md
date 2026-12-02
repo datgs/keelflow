@@ -112,6 +112,46 @@ Identifiers, actor ids, and fixture values stay untranslated.
    `done` with `terminal_outcome=rejected` (not a technical failure —
    no retries burned).
 
+## Operator console
+
+The app UI is the business-persona surface (suppliers, inbox, bank
+provider simulation). The operator surface is the standalone console:
+
+```bash
+# one-time: start operator-interesting runs on top of the base seed
+uv run --package keelflow-demo-supplier \
+    python -m supplier_onboarding.seed_console
+
+keelflow serve \
+  --registry supplier_onboarding.registry:build_registry \
+  --definitions-dir examples/supplier_onboarding/definitions \
+  --dsn "$KEELFLOW_DSN" \
+  --kernel chancy --prefix keelflow_kernel_sup_ \
+  --port 8420
+```
+
+→ http://localhost:8420 — no auth, localhost/ops-network only.
+
+What to look at:
+
+- **Definitions → `sup.onboard@v1`** — the parallel check fan-out
+  (sanction/media/credit as adapters + `bank` as external wait) joining
+  at `risk_score`, then the conditional HITL branches with `skipped`
+  nodes for the risk gates not taken.
+- **Runs** — the acme run parks on the `bank` external wait: the
+  blocked node state the console exists to explain (resolve it from
+  the demo UI's provider-callback buttons, then watch the fan-in).
+  The blackstone run has the chaos flag on: `sanction` burns its
+  retries and the run terminalizes failed — read the step error in
+  the side panel, toggle the flag off in the app UI, and resume the
+  step from the console.
+- **The sanction verdict tones showcase** — `sup.sanction_screen@v1`'s
+  boolean `hit` renders as a badge with per-value tones (hit → danger,
+  clear → success); `sup.credit_check@v1`'s band (poor/fair/good) and
+  `sup.risk_score@v1`'s risk (low/medium/high) render as toned enum
+  badges through `definitions/display/`. Step inputs pin the supplier
+  as an `entity-link`.
+
 ## Chaos knobs
 
 - `fail_sanction` flag on each supplier — the sanction adapter raises a

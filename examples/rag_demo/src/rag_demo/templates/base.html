@@ -55,6 +55,8 @@
   <a href="/docs?as={{ nav['as'] }}">docs</a>
   <a href="/inbox?as={{ nav['as'] }}">inbox</a>
   <a href="/dlq?as={{ nav['as'] }}">dlq</a>
+  <a href="{{ console_url }}" target="_blank" rel="noreferrer"
+     title="operator console — runs, graphs, engine state">console ↗</a>
   <span class="who">View as
     <select onchange="const q=new URLSearchParams(location.search);q.set('as',this.value);location.search='?'+q.toString()">
       {% for a in nav['actors'] %}

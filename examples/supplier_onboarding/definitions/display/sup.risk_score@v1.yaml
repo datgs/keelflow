@@ -1,0 +1,16 @@
+# RiskScoreH outputs: risk ∈ low|medium|high (enum), summary (nested
+# aggregate of all check results — renders as json).
+output:
+  entries:
+    risk:
+      type: badge
+      pinned: true
+      params:
+        tones: {low: success, medium: warning, high: danger}
+        tone: neutral
+    summary:
+      type: json
+      label: Check aggregate
+input:
+  entries:
+    supplier_id: {type: entity-link, label: Supplier, pinned: true}

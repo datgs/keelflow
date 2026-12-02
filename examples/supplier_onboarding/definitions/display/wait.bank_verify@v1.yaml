@@ -1,0 +1,18 @@
+# wait.bank_verify@v1 — output comes from the provider-callback signal
+# payload in app.py::handle_bank_callback:
+#   verified: true  + method      (verified path)
+#   verified: false + reason      (mismatch path)
+input:
+  entries:
+    supplier_id: {type: entity-link, label: Supplier, pinned: true}
+output:
+  entries:
+    verified:
+      type: badge
+      label: Bank verification
+      pinned: true
+      params:
+        tones: {"true": success, "false": danger}
+        tone: neutral
+    method: {type: text}
+    reason: {type: text}

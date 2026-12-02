@@ -1,0 +1,19 @@
+# FinalizeH outputs: status (imported|aborted — a domain enum → tones).
+input:
+  entries:
+    decision:
+      type: badge
+      label: Approval decision
+      pinned: true
+      params:
+        tones: {approve: success, reject: danger}
+        tone: neutral
+output:
+  entries:
+    status:
+      type: badge
+      label: Import status
+      pinned: true
+      params:
+        tones: {imported: success, aborted: warning, failed: danger}
+        tone: neutral

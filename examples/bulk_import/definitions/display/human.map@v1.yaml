@@ -1,0 +1,14 @@
+# human.map outputs (completed by the operator): decision + mapping
+# (a {field: source-column} object — renders as json after depth-1
+# flattening; it is not an array of flat objects, so `table` cannot
+# apply. The mapping keys/values are both dynamic: field names fixed,
+# source columns arbitrary).
+output:
+  entries:
+    decision:
+      type: badge
+      pinned: true
+      params:
+        tones: {approve: success, reject: danger}
+        tone: neutral
+    mapping: {type: json, label: Column mapping}

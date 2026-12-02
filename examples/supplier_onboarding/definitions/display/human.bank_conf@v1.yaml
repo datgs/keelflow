@@ -1,0 +1,5 @@
+# Human gate — input wiring is {supplier_id}; entity-link pins the supplier.
+# Completion outputs are actor-authored (decision/note) — inference covers them.
+input:
+  entries:
+    supplier_id: {type: entity-link, label: Supplier, pinned: true}

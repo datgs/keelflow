@@ -1,0 +1,14 @@
+# Display config for the 'LLM' generation step (spec/09).
+# Keys verified against GenerateH (registry.py): outputs are
+# question_id / confidence / answer.
+output:
+  entries:
+    answer:
+      type: text
+      label: Generated answer
+      pinned: true
+    confidence:
+      type: number
+      label: Confidence
+      params: {decimals: 2}
+      pinned: true

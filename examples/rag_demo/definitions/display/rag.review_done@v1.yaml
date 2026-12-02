@@ -1,0 +1,11 @@
+# Display config for the review-completion bookkeeping step (spec/09).
+# Keys verified against ReviewCompleteH (registry.py): outputs carry
+# decision only.
+output:
+  entries:
+    decision:
+      type: badge
+      label: Decision applied
+      pinned: true
+      params:
+        tones: {approve: success, reject: danger}

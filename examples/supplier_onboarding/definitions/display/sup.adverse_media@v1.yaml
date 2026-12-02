@@ -1,0 +1,14 @@
+# AdverseMediaH outputs: articles (count), flagged (bool), sources (list).
+output:
+  entries:
+    flagged:
+      type: boolean
+      pinned: true
+      params: {labels: [flagged, clean]}
+    articles: {type: number}
+    sources:
+      type: list
+      params: {item_type: code}
+input:
+  entries:
+    supplier_id: {type: entity-link, label: Supplier, pinned: true}

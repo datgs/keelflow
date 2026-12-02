@@ -1,0 +1,26 @@
+# Display config for the review gate (spec/09).
+# Keys verified against HumanTaskService completion payload in
+# app.py /inbox: outputs carry decision / answer / by. The input
+# payload is question_id only — the plan's "question/answer pinned"
+# inventory is not satisfiable for INPUT (keys would silently no-op);
+# the question text lives on the retrieve step instead.
+input:
+  entries:
+    question_id:
+      type: number
+      label: Question ref
+      pinned: true
+output:
+  entries:
+    decision:
+      type: badge
+      label: Decision
+      pinned: true
+      params:
+        tones: {approve: success, reject: danger}
+    answer:
+      type: text
+      label: Final answer
+    by:
+      type: text
+      label: Reviewer

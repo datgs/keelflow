@@ -1,0 +1,16 @@
+# Display config for the confidence gate step (spec/09).
+# Keys verified against ScoreH (registry.py): outputs are
+# needs_review / confidence. NOTE: the plan called these "dimension
+# scores" — the real handler emits the gate verdict, not dimensions.
+output:
+  entries:
+    confidence:
+      type: number
+      label: Confidence
+      params: {decimals: 2}
+      pinned: true
+    needs_review:
+      type: boolean
+      label: Human review gate
+      params: {labels: [review required, auto-publish]}
+      pinned: true

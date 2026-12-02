@@ -1,0 +1,10 @@
+# FinalActivateH outputs: vendor_no + activated bool.
+output:
+  entries:
+    vendor_no: {type: code, label: Vendor number, pinned: true}
+    activated:
+      type: boolean
+      params: {labels: [activated, pending]}
+input:
+  entries:
+    supplier_id: {type: entity-link, label: Supplier, pinned: true}

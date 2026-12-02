@@ -58,6 +58,7 @@
 <header>
   <strong>keelflow</strong>
   <a href="/?as={{ nav['as'] }}">{{ t('nav.imports') }}</a>
+  <a href="http://127.0.0.1:8420" target="_blank" rel="noreferrer" title="operator console">console ↗</a>
   <a href="/inbox?as={{ nav['as'] }}">{{ t('nav.inbox') }}</a>
   <select aria-label="language" style="font:inherit"
           onchange="const q=new URLSearchParams(location.search);q.set('lang',this.value);location.search='?'+q.toString()">

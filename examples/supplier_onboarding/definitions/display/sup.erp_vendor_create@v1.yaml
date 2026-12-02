@@ -1,0 +1,7 @@
+# ErpVendorCreateH outputs: vendor_no — natural key, mono reference.
+output:
+  entries:
+    vendor_no: {type: code, label: Vendor number, pinned: true}
+input:
+  entries:
+    supplier_id: {type: entity-link, label: Supplier, pinned: true}

@@ -1,0 +1,19 @@
+# PreviewH outputs: columns (list of str), rows_total (int),
+# fields (list of str). All scalar arrays — no table candidates here:
+# rows never travel inside step outputs in this demo (bulk passes stage
+# rows in keelflow_row_status), so there is nothing row-shaped to render.
+output:
+  entries:
+    rows_total:
+      type: number
+      label: Rows total
+      params: {unit: rows}
+      pinned: true
+    columns:
+      type: list
+      label: Detected columns
+      params: {item_type: code}
+    fields:
+      type: list
+      label: Target fields
+      params: {item_type: text}

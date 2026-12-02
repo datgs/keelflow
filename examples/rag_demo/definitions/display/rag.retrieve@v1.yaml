@@ -1,0 +1,20 @@
+# Display config for the retrieval step (spec/09).
+# Keys verified against RetrieveH (registry.py): outputs carry
+# question / question_id / chunks — chunks is a flat-object array
+# (chunk_id, doc_id, text, score) so it fits the table contract.
+output:
+  entries:
+    question:
+      type: text
+      label: Question
+      pinned: true
+    chunks:
+      type: table
+      label: Retrieved chunks
+      pinned: true
+      params:
+        columns:
+          - {key: chunk_id, label: Chunk, type: number}
+          - {key: doc_id, label: Doc, type: number}
+          - {key: score, label: Cosine score, type: number, params: {decimals: 3}}
+          - {key: text, label: Text, type: text}

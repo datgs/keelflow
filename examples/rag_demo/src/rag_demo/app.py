@@ -73,6 +73,10 @@ async def _lifespan(app: FastAPI):
 
 app = FastAPI(title="keelflow demo · employee helpdesk", lifespan=_lifespan)
 templates = Jinja2Templates(directory=TEMPLATES)
+# operator console URL for the header link — deployment-level setting,
+# not per-request state (no-auth localhost posture either way)
+templates.env.globals["console_url"] = os.environ.get(
+    "KEELFLOW_CONSOLE_URL", "http://127.0.0.1:8420")
 
 
 async def _conn():

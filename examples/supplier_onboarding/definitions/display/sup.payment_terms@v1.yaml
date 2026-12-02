@@ -1,0 +1,10 @@
+# PaymentTermsH outputs: terms ∈ NET30|NET45 — small enum badge.
+output:
+  entries:
+    terms:
+      type: badge
+      pinned: true
+      params: {tone: info}
+input:
+  entries:
+    supplier_id: {type: entity-link, label: Supplier, pinned: true}

@@ -1,0 +1,13 @@
+# Display config for the doc-splitting step (spec/09).
+# Keys verified against SplitH (registry.py): outputs are chunks / docs.
+output:
+  entries:
+    chunks:
+      type: number
+      label: Chunks staged
+      params: {unit: chunks}
+      pinned: true
+    docs:
+      type: number
+      label: Docs split
+      params: {unit: docs}

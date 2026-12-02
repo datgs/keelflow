@@ -1,0 +1,21 @@
+# SanctionScreenH outputs: hit (bool), score, list.
+# THE tones showcase: `hit` is a boolean in the data, but badge tones
+# render it as a verdict — the renderer stringifies values before the
+# tones lookup, so "true"/"false" keys map the verdict coloring.
+output:
+  entries:
+    hit:
+      type: badge
+      label: Screening verdict
+      pinned: true
+      params:
+        tones: {"true": danger, "false": success}
+        tone: neutral
+    score:
+      type: number
+      label: Match score
+      params: {decimals: 3}
+    list: {type: text, label: Screening list}
+input:
+  entries:
+    supplier_id: {type: entity-link, label: Supplier, pinned: true}

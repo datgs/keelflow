@@ -1,0 +1,14 @@
+# CreditCheckH outputs: score (int 300-850), band ∈ poor|fair|good.
+output:
+  entries:
+    score:
+      type: number
+      pinned: true
+    band:
+      type: badge
+      params:
+        tones: {good: success, fair: warning, poor: danger}
+        tone: neutral
+input:
+  entries:
+    supplier_id: {type: entity-link, label: Supplier, pinned: true}

@@ -1,0 +1,40 @@
+# imp.validate is a bulk parent — its merged outputs are the engine's
+# fan-in summary (src/keelflow/engine/bulk.py): rows_total / rows_done /
+# rows_failed / rows_pending / rows_processing, archived_rows, deleted_rows,
+# kept_rows, row_disposition, plus chunks (per-status counts object → json
+# after depth-1 flattening).
+#
+# No error table: the row error queue lives in keelflow_row_status, NOT in
+# the job outputs — and for a 250k-row import it would be unbounded anyway.
+# Display renders what the payload carries; truncation of row payloads is a
+# producer concern, and here the producer deliberately carries aggregates
+# only. Operators drill into per-row errors via the demo UI's errors.csv.
+input:
+  entries:
+    chunk_size: {type: number, params: {unit: rows}, label: Chunk size}
+output:
+  entries:
+    rows_total:
+      type: number
+      label: Rows total
+      params: {unit: rows}
+      pinned: true
+    rows_done:
+      type: number
+      label: Rows valid
+      params: {unit: rows}
+      pinned: true
+    rows_failed:
+      type: number
+      label: Rows failed
+      params: {unit: rows}
+      pinned: true
+    rows_pending:
+      type: number
+      label: Rows pending
+      params: {unit: rows}
+    archived_rows:
+      type: number
+      label: Archived rows
+      params: {unit: rows}
+    row_disposition: {type: badge, params: {tone: neutral}}

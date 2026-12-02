@@ -81,6 +81,56 @@ use after switching demo content; plain `seed` appends and keeps history):
 uv run --package keelflow-demo-rag python -m rag_demo.seed --reset
 ```
 
+
+## Operator console
+
+The business UI above is the **business-persona** surface. The
+**operator** surface is the standalone console (`keelflow serve`):
+definition graphs, run DAGs with live status overlay, display-config
+rendered step content, and resume/replay actions.
+
+```bash
+# one-time: seeds four operator-interesting runs on top of the base
+# seed — takes ~60s (the slow_llm failure phase dominates); uses its
+# own temporary in-process worker, so no other worker may be running
+uv run --package keelflow-demo-rag python -m rag_demo.seed_console
+
+# terminal: the console (same DB, same kernel as the worker)
+keelflow serve \
+  --registry rag_demo.registry:build_registry \
+  --definitions-dir examples/rag_demo/definitions \
+  --dsn "$KEELFLOW_DSN" \
+  --kernel chancy --prefix keelflow_kernel_rag_ \
+  --port 8420
+```
+
+→ http://localhost:8420 — no auth, localhost/ops-network only.
+The demo UI header links here as **console ↗**.
+
+What the console seed gives you to operate on:
+
+| run | state | what to try in the console |
+|---|---|---|
+| `rag.index@v1` | done — 16 docs split, chunks bulk-embedded | the embed step series shows fan-in counters (rows embedded/failed) through display config |
+| `rag.answer@v1` (password) | done — auto-published | the retrieve step renders chunks as a config-driven **table** (cosine score with 3 decimals) |
+| `rag.answer@v1` (annual leave) | parked at `human.review` | find the waiting human step on the run graph — complete it from the demo inbox, watch the run finish |
+| `rag.answer@v1` (payday) | **failed** — slow_llm timeouts exhausted | the canonical loop below |
+
+**The canonical operator loop** (failed payday run):
+
+1. Runs → the failed run. The `generate` node is red; the job burned
+   4 timeout attempts (`timeout_seconds=10` vs the 30s sleep) and a
+   DLQ entry exists.
+2. `seed_console` already turned the `slow_llm` knob OFF — the root
+   cause is fixed.
+3. Replay the DLQ entry (demo UI `/dlq`, or the console) → the
+   generate job re-runs, succeeds in milliseconds, and the DAG
+   re-lights through score → publish.
+
+Display config lives in `definitions/display/` — edit it and restart
+`serve` to see validation errors (they fail boot, machine-actionable)
+or rendering changes.
+
 ## Actors (`?as=`)
 
 | id | role | can | workflow step |

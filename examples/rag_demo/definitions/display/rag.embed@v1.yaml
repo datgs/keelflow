@@ -1,0 +1,31 @@
+# Display config for the bulk embedding pass (spec/09).
+# Keys verified against ChunkJobHandler._fan_in (engine/bulk.py): the
+# FINAL outputs are the fan-in summary (rows_total / rows_done /
+# rows_failed / rows_pending / row_disposition / archived_rows /
+# deleted_rows / kept_rows + nested chunk counts). The intermediate
+# parent-hold output (_bulk_parent) is merge-overwritten at fan-in.
+output:
+  entries:
+    rows_total:
+      type: number
+      label: Rows total
+      params: {unit: rows}
+    rows_done:
+      type: number
+      label: Rows embedded
+      params: {unit: rows}
+      pinned: true
+    rows_failed:
+      type: number
+      label: Rows failed
+      params: {unit: rows}
+      pinned: true
+    rows_pending:
+      type: number
+      label: Rows still queued
+      params: {unit: rows}
+    row_disposition:
+      type: badge
+      label: Row retention
+      params:
+        tones: {archive: info, delete: warning, keep: neutral}

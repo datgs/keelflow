@@ -1,0 +1,7 @@
+# ProvisionAccessH outputs: portal_account reference string.
+output:
+  entries:
+    portal_account: {type: code, label: Portal account, pinned: true}
+input:
+  entries:
+    supplier_id: {type: entity-link, label: Supplier, pinned: true}
