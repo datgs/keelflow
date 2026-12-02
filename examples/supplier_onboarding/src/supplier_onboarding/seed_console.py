@@ -57,7 +57,12 @@ async def main() -> None:
     ctx = JobContext(actor=Actor.user("u-proc1"),
                      permissions=frozenset({"sup.create"}))
 
-    async with await psycopg.AsyncConnection.connect(dsn) as conn:
+    # autocommit=True so conn.transaction() blocks are REAL transactions —
+    # the pre-check SELECTs below would otherwise open an implicit
+    # transaction, turning every block into a nested savepoint that never
+    # commits (see adoption reference.md wiring warnings).
+    async with await psycopg.AsyncConnection.connect(
+            dsn, autocommit=True) as conn:
         for frag, chaos in SUBMIT:
             row = await (await conn.execute(
                 "SELECT id, name, status FROM demo_suppliers"

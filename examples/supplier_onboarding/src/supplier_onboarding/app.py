@@ -183,6 +183,17 @@ async def onboard(request: Request, sid: int):
     ctx.require("sup.create")
     async with await _conn() as conn, conn.transaction(), \
             conn.cursor() as cur:
+        # Run-level idempotency is app-owned (wf.start never dedupes):
+        # the business-state transition IS the gate — only the first
+        # submit moves the supplier out of 'requested', so a double
+        # click or retry matches zero rows and never forks a second
+        # run over the same supplier.
+        cur2 = await cur.execute(
+            "UPDATE demo_suppliers SET status='onboarding'"
+            " WHERE id=%s AND status='requested'", (sid,))
+        if cur2.rowcount == 0:
+            return RedirectResponse(f"/suppliers/{sid}?as={ctx.actor.id}",
+                                    status_code=303)
         await app.state.wf.start(
             "sup.onboard@v1", {"supplier_id": sid}, ctx, cur)
     return RedirectResponse(f"/suppliers/{sid}?as={ctx.actor.id}",

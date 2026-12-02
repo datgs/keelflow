@@ -199,9 +199,15 @@ async def start(request: Request, iid: int):
     ctx.require("imp.create")
     async with await _conn() as conn, conn.transaction(), \
             conn.cursor() as cur:
-        await cur.execute(
+        # Run-level idempotency is app-owned: this UPDATE is the gate —
+        # only the first start moves the import out of 'uploaded'; a
+        # double-click matches zero rows and must not fork a second run.
+        cur2 = await cur.execute(
             "UPDATE demo_imports SET status='importing'"
             " WHERE id=%s AND status='uploaded'", (iid,))
+        if cur2.rowcount == 0:
+            return RedirectResponse(f"/imports/{iid}?as={ctx.actor.id}",
+                                    status_code=303)
         await app.state.wf.start(
             "imp.import@v1", {"import_id": iid}, ctx, cur)
     return RedirectResponse(f"/imports/{iid}?as={ctx.actor.id}",
@@ -215,7 +221,8 @@ async def _step_stats(conn, steps: list[dict]) -> dict[str, dict]:
     out = {}
     for s in steps:
         if s["job_id"] and s["type"].startswith("imp."):
-            out[s["step_id"]] = await bulk.progress(conn, s["job_id"])
+            out[s["step_id"]] = await bulk.progress(
+                conn, app.state.jobs.storage, s["job_id"])
     return out
 
 
@@ -380,7 +387,7 @@ async def job(request: Request, job_id: str):
         # bulk.progress stays correct after fan-in cleanup moves 'done'
         # rows to keelflow_row_archive (default row_disposition).
         try:
-            stats = await bulk.progress(conn, job_id)
+            stats = await bulk.progress(conn, app.state.jobs.storage, job_id)
         except KeyError:
             stats = {}
         archived = await (await conn.execute(

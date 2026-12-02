@@ -191,6 +191,16 @@ async def submit(request: Request, rid: int):
     ctx.require("pay.submit")
     async with await _conn() as conn, conn.transaction(), \
             conn.cursor() as cur:
+        # Run-level idempotency is app-owned: the draft→submitted
+        # transition IS the gate — only the first submit matches, so a
+        # double-click never forks a second payment run over the same
+        # money.
+        cur2 = await cur.execute(
+            "UPDATE demo_pay_requests SET status='submitted'"
+            " WHERE id=%s AND status='draft'", (rid,))
+        if cur2.rowcount == 0:
+            return RedirectResponse(f"/requests/{rid}?as={ctx.actor.id}",
+                                    status_code=303)
         await app.state.wf.start(
             "fin.pay_run@v1", {"request_id": rid}, ctx, cur)
     return RedirectResponse(f"/requests/{rid}?as={ctx.actor.id}",
