@@ -135,6 +135,26 @@ def cmd_admin(args) -> None:
     make_app(_dsn(args), host=args.host, port=args.port)
 
 
+def cmd_serve_ui(args) -> None:
+    """Operator console: JSON API + static React build over the
+    UI-independent contract. Definitions come from --registry;
+    display configs load from --definitions-dir when given."""
+    from .contract.service import UiContractService
+    from .postgres.storage import PostgresStorage
+    from .ui.app import serve
+
+    registry = _load_registry(args.registry)
+    dsn = _dsn(args)
+    display_configs: dict = {}
+    if args.definitions_dir:
+        from .compiler.display_schema import load_display_dir
+        display_configs = load_display_dir(args.definitions_dir, registry)
+    storage = PostgresStorage(dsn)
+    contract = UiContractService(registry, storage,
+                                 display_configs=display_configs)
+    serve(contract, storage, host=args.host, port=args.port)
+
+
 def cmd_mcp(args) -> None:
     from .mcp.server import make_server
     make_server(_dsn(args)).run(args.transport)
@@ -258,6 +278,21 @@ def main(argv: list[str] | None = None) -> None:
     m.add_argument("--transport", choices=["stdio", "sse"],
                    default="stdio")
     m.set_defaults(fn=cmd_mcp)
+
+    ui = sub.add_parser(
+        "serve", help="operator console — JSON API + React UI (no auth —\n"
+                      "loopback or protected proxy only)")
+    _common(ui, registry=True)
+    ui.add_argument("--ui", action="store_true",
+                    help="accepted for forward-compat; the console is the "
+                         "only thing serve does today")
+    ui.add_argument("--host", default="127.0.0.1")
+    ui.add_argument("--port", type=int, default=8420)
+    ui.add_argument("--definitions-dir", default=None,
+                    help="directory containing workflows/ state_machines/ "
+                         "display/ — loads display configs for content "
+                         "rendering (validated at startup)")
+    ui.set_defaults(fn=cmd_serve_ui)
 
     i = sub.add_parser("init-db", help="fresh schema on an empty "
                                        "database only")

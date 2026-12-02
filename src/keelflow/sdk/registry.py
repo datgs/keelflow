@@ -21,3 +21,12 @@ class Registry(Protocol):
     def job_type(self, name: str) -> JobTypeSpec: ...
     def workflow(self, name: str) -> WorkflowDefinition: ...
     def state_machine(self, name: str) -> StateMachineDefinition: ...
+
+    def list_workflows(self) -> tuple[str, ...]:
+        """Registered workflow names — operator consoles enumerate
+        definitions; absence means listing is unsupported."""
+        raise NotImplementedError
+
+    def list_state_machines(self) -> tuple[str, ...]:
+        """Registered state-machine names."""
+        raise NotImplementedError

@@ -115,3 +115,14 @@ class InMemoryRegistry(Registry):
 
     def state_machine(self, name: str) -> StateMachineDefinition:
         return self._state_machines[name]
+
+    def list_workflows(self) -> tuple[str, ...]:
+        return tuple(sorted(self._workflows))
+
+    def list_state_machines(self) -> tuple[str, ...]:
+        return tuple(sorted(self._state_machines))
+
+    def entity_types(self) -> tuple[str, ...]:
+        """Distinct entity types across registered state machines —
+        the combobox filter domain for entity lookup."""
+        return tuple(sorted({d.entity for d in self._state_machines.values()}))

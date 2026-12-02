@@ -1372,6 +1372,93 @@ class PostgresStorage(Storage):
             "next_cursor": items[-1]["created_at"] if items else None,
         }
 
+    async def ops_runs_filtered(
+        self,
+        uow: UnitOfWork,
+        *,
+        workflows: list[str] | None = None,
+        statuses: list[str] | None = None,
+        outcomes: list[str] | None = None,
+        search: str | None = None,
+        created_after: Any | None = None,
+        created_before: Any | None = None,
+        limit: int = 50,
+        cursor: tuple[Any, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Server-side filtered/keyset-paginated run list for the
+        operator contract. Keyset on (created_at, id) — created_at
+        alone collides under concurrent starts. `search` matches the
+        run id or the triggering entity id (prefix-free ILIKE on the
+        id text; runs are definition-scale, not internet-scale)."""
+        where = ["1=1"]
+        params: list[Any] = []
+        if workflows:
+            where.append("workflow = ANY(%s)")
+            params.append(list(workflows))
+        if statuses:
+            where.append("status = ANY(%s)")
+            params.append(list(statuses))
+        if outcomes:
+            where.append("terminal_outcome = ANY(%s)")
+            params.append(list(outcomes))
+        if search:
+            where.append("(id::text ILIKE %s OR triggered_by_entity_id ILIKE %s)")
+            like = f"%{search}%"
+            params.extend([like, like])
+        if created_after is not None:
+            where.append("created_at >= %s")
+            params.append(created_after)
+        if created_before is not None:
+            where.append("created_at <= %s")
+            params.append(created_before)
+        if cursor is not None:
+            where.append("(created_at, id) < (%s, %s)")
+            params.extend([cursor[0], cursor[1]])
+        params.append(limit)
+        cur = self._cur(uow)
+        await cur.execute(
+            "SELECT id, workflow, status, terminal_outcome, failure_reason,"
+            " triggered_by_entity_type, triggered_by_entity_id,"
+            " created_at, updated_at"
+            f" FROM keelflow_workflow_runs WHERE {' AND '.join(where)}"
+            " ORDER BY created_at DESC, id DESC LIMIT %s",
+            params,
+        )
+        items = await cur.fetchall()
+        next_cursor = None
+        if items:
+            last = items[-1]
+            next_cursor = (last["created_at"], str(last["id"]))
+        return {"items": items, "next_cursor": next_cursor}
+
+    async def ops_entity_search(
+        self,
+        uow: UnitOfWork,
+        *,
+        entity_type: str | None = None,
+        search: str | None = None,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        """Async-combobox entity lookup (spec: flow-ui T6). Always
+        bounded, always filtered — never an unbounded table scan."""
+        where = ["1=1"]
+        params: list[Any] = []
+        if entity_type:
+            where.append("entity_type = %s")
+            params.append(entity_type)
+        if search:
+            where.append("entity_id ILIKE %s")
+            params.append(f"%{search}%")
+        params.append(limit)
+        cur = self._cur(uow)
+        await cur.execute(
+            "SELECT entity_type, entity_id, state, updated_at"
+            f" FROM keelflow_entity_state WHERE {' AND '.join(where)}"
+            " ORDER BY updated_at DESC LIMIT %s",
+            params,
+        )
+        return await cur.fetchall()
+
     async def ops_runs_list(
         self, uow: UnitOfWork, *, limit: int = 50
     ) -> list[dict[str, Any]]:
