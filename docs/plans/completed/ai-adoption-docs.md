@@ -4,10 +4,9 @@ Date: 2026-12-02
 
 ## Status
 
-Proposed — plan updated from the user's request; awaiting approval before
-implementation. The delivery mode is selected; the acceptance exercise will use
-a generic task rather than selecting one of the user's illustrative project
-candidates.
+Completed 2026-12-02. Implementation, verification, and validation evidence
+recorded below. Follow-up items moved to the follow-up inventory in README
+discussion and the release-readiness track.
 
 ## Outcome
 
