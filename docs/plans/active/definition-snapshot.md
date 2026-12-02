@@ -54,6 +54,17 @@ consumes it.
      from YAML source files — code-built definitions must produce the
      identical canonical form).
    - `definition_hash TEXT` — hash of the canonical serialization.
+   - `failure_reason TEXT` — durable diagnostic written at
+     terminalization when the failure cause is not already recorded
+     on a step row. REQUIRED for drift failures (both hash-mismatch
+     and definition-removed), which fail no step and would otherwise
+     surface as a bare unexplained `failed` to operators. Log output
+     alone is insufficient — the reason must live in the run record
+     and be readable through the run-detail API. `terminal_outcome`
+     stays `failed` for drift: a distinct `drifted` outcome was
+     considered and rejected — enum changes are breaking for trigger
+     mapping and consumers, while the semantic need (explaining why)
+     is fully served by the text field.
    - Snapshot payload includes `format_version` as envelope metadata
      (NOT part of the hashed input — see decision 4 below).
 2. **Snapshot scope is exactly what `WorkflowDefinition` owns.**
@@ -162,16 +173,23 @@ consumes it.
     machine steps, which is the whole point of durable execution.
     Hash still differs → the run fails again on the same diagnostic.
     This must be tested both ways.
-13. **Run-detail API exposes the snapshot.** `WorkflowService.get_run`
-    must source step structure (`needs`, and future guard/input
-    display fields) from the snapshot when present, falling back to
-    the live registry only for NULL-snapshot legacy runs. The response
-    includes `structure_source` — `"as-run"` | `"current-fallback"` |
-    `"unavailable"` (NULL snapshot AND the registry definition is
-    missing). `MonitoringService.get_run` passes the new columns
-    through (its `SELECT *` already does) — verify, don't assume.
-    Consumers never reconstruct structure by joining step_runs with
-    the live registry themselves.
+13. **Run-detail API exposes the snapshot — `MonitoringService` is
+    the operator-facing contract.** `MonitoringService.get_run` is
+    the read surface ops UIs and FlowUI consume; it MUST implement
+    the full contract, not merely pass columns through:
+    - step structure (`needs`, and future guard/input display
+      fields) sourced from the snapshot when present, falling back
+      to the live registry only for NULL-snapshot legacy runs;
+    - `structure_source` — `"as-run"` | `"current-fallback"` |
+      `"unavailable"` (NULL snapshot AND the registry definition
+      missing);
+    - `definition_snapshot` and `failure_reason` present in the
+      response.
+    `WorkflowService.get_run` is updated to the same structure
+    sourcing (it is the SDK-facing variant), but the contract is
+    pinned and tested on `MonitoringService`. Consumers never
+    reconstruct structure by joining step_runs with the live
+    registry themselves.
 14. **Protection-key validation resolves at dispatch from the live
     registry — with per-element precision.** Per-dispatch validation
     reads the hook and grace from the current registry definition
@@ -291,6 +309,14 @@ consumes it.
       loop (human claims the fix task, repairs, completes it, then
       resumes the run); auto-cancelling human-owned work is
       ownership-sensitive and would fight that flow.
+    - Accepted race, documented: a re-failure landing exactly as the
+      fix task completes may produce no new task (the dedup check
+      saw it open, or saw it terminal — either branch is
+      transaction-dependent). Accepted because the RUN ITSELF is the
+      primary failure record — it stays visibly `failed` in run
+      lists regardless; the fix task is a convenience pointer, not
+      the source of truth. No locking complexity is added for this
+      collision.
 
 ## Scope
 
@@ -395,6 +421,14 @@ concern, not needed for FlowUI execution graphs of workflows).
   on success is a documented non-goal. Failure-task schemas must
   declare run_id — Pydantic's default strips undeclared fields
   silently, so delivery to the handler must be tested end-to-end.
+  The exact-collision race (re-failure vs task completion) is
+  accepted: the run record is the primary failure evidence.
+- 2026-12-01: `failure_reason` column added — drift diagnostics
+  are durable run data, not logs; distinct terminal outcome
+  rejected as breaking for no semantic gain.
+- 2026-12-01: `MonitoringService.get_run` pinned as the
+  operator-facing contract owner; `WorkflowService.get_run`
+  follows as the SDK variant.
 
 ## Validation
 
@@ -482,6 +516,12 @@ concern, not needed for FlowUI execution graphs of workflows).
   and displays with `structure_source = "current-fallback"`; when the
   registry definition is also missing the response reports
   `"unavailable"` instead of raising.
-- API contract: `get_run` for a snapshotted run returns step `needs`
-  from the snapshot even after the registry definition is edited.
+- API contract: `MonitoringService.get_run` for a snapshotted run
+  returns step `needs` from the snapshot even after the registry
+  definition is edited, exposes `structure_source`, and includes
+  `failure_reason` for drift-failed runs (assert the text
+  distinguishes hash-mismatch from definition-removed).
+- Positive (diagnostic durability): drift-failed run read back
+  through the API carries its failure reason — no log scraping
+  needed to learn why the run died.
 - Full pytest suite passes.
