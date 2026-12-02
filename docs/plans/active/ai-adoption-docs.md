@@ -161,16 +161,16 @@ part of rollback or validation.
       required selection. Use a generic, synthetic adopter task for the
       fresh-agent exercise so no real project, data, or product policy is
       assumed.
-- [ ] Define the generic adopter journey and acceptance task using current
+- [x] Define the generic adopter journey and acceptance task using current
       supported API/CLI behavior; include a use-case-to-pattern/configuration
       choice and require evidence that the agent did not invent unsupported
       settings.
-- [ ] Build the smallest router and canonical runnable quickstart for that
+- [x] Build the smallest router and canonical runnable quickstart for that
       journey; verify the chosen package build includes the intended files.
-- [ ] Add focused references, use-case decision guide, concept-to-example map,
+- [x] Add focused references, use-case decision guide, concept-to-example map,
       and only validator-backed machine-readable schemas that remove measurable
       retrieval work.
-- [ ] Add native documentation checks and run a fresh-agent acceptance exercise;
+- [x] Add native documentation checks and run a fresh-agent acceptance exercise;
       revise from observed friction.
 - [ ] Review beta implications separately; this plan does not authorize release.
 
@@ -233,3 +233,61 @@ Implementation acceptance (to finalize after the open decisions):
   do not make a token/request reduction claim without it.
 - Run focused docs checks and the repository-required validation selected by
   the implementation plan. Beta publishing is not part of this proof.
+
+
+## Validation (implementation evidence, 2026-12-02)
+
+Artifacts: `llms.txt`, `src/keelflow/adoption/{quickstart,decision-guide,
+reference,recovery}.md`, `python -m keelflow.adoption` discovery, README
+pointer, `tests/test_adoption_docs.py` (5 executable guards, passing).
+
+Quickstart verified end-to-end against a scratch database this session —
+not by reading, by running: workflow started, `extract` done, `review`
+parked `waiting`, console API served the run, human completion advanced
+the run to `done`. Writing it caught one invented import in the first
+draft (`keelflow.sdk.registry` vs `keelflow.engine.registry`) — the
+exact failure mode the layer exists to prevent, found because the docs
+were executed rather than trusted.
+
+Package inclusion verified: wheel contents inspected —
+`keelflow/adoption/*.md` present.
+
+Fresh-agent experiment (same synthetic design task, before vs after):
+
+| Metric | Baseline (current docs) | After (llms.txt route) |
+|---|---|---|
+| Files read | 5 | 5 (llms + 4 adoption files) |
+| Bytes read | ~80KB (near-complete guide.md + reliability + READMEs) | ~31KB purpose-built |
+| Dead ends | 0 | 0 |
+| Invented config | 0 (baseline design was largely accurate) | 0 |
+| Design quality | good, but required engine-doc scale reading | equivalent or better: parallel `needs` fan-out and declared-vs-technical failure distinction applied with more precision |
+| Open questions | 6, several needing engine internals | 7 but shifted: integration seams, exact signatures — boundary questions, not core-design blockers |
+
+Honest reading: the baseline was already strong because guide.md is
+good. The measured gain is (a) ~61% fewer bytes for equivalent design
+output, (b) reading scoped to adopter material with zero engine
+internals, (c) configuration rules (interpolation-only guards, human./
+wait. prefixes, RetryPolicy fields) applied exactly rather than
+inferred. The sample is one task/one agent per condition — directional
+evidence, not a controlled experiment.
+
+Post-experiment friction fixes applied per the live-plan rule:
+escalation mechanism documented (`escalate_overdue` exists in engine),
+`dlq_replay` import path pinned, parallel-branch failure semantics
+added to recovery.md, `tx` handle precision note, run-level idempotency
+explicitly listed as unsupported (roadmap item).
+
+Deviations:
+1. No standalone machine-readable schema artifacts added — the YAML
+   compiler IS the schema; docs point at it. JSON schema generation
+   remains a possible follow-up if fresh-agent friction justifies it.
+2. The concept-to-example map is embedded in the decision guide table
+   rather than a separate file — fewer files, same routing function.
+3. Two open questions remain documented-but-unanswered by design:
+   FastAPI actor/auth integration is application-owned (no framework
+   seam to document); `output_schema` validation of human completion
+   payloads is unclear in current behavior — needs a product decision,
+   not documentation.
+4. Acceptance used design-only tasks (no code implementation by the
+   fresh agents) — full implementation acceptance is covered instead by
+   the executed quickstart verification.

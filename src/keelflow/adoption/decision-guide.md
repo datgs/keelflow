@@ -60,6 +60,10 @@ The valid forms:
   registration.
 - No multi-tenant isolation inside one database — separate deployments.
 - No broker-backed delivery (Kafka/SQS) — Postgres is the transport.
+- No run-level idempotency key in V1 — `wf.start` does not dedupe;
+  two starts of the same inputs create two runs. If double-submission
+  is possible, gate it in your app (unique constraint on a business
+  key, or `unique_key` on the enclosing job). Roadmap item.
 - Display types are a closed vocabulary (`spec/09`): no html, no
   markdown, no charts, no expressions in the operator console.
 

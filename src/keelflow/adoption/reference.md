@@ -67,7 +67,11 @@ Every write API takes your transaction (`tx`/`conn`/`cur`) and commits
 with it: `jobs.enqueue`, `wf.start`, `sm.transition`, `human.complete`,
 `jobs.signal`. If your transaction rolls back, no keelflow state
 leaked. Never let keelflow open its own transaction for caller-intent
-writes.
+writes. `tx` in this documentation means whatever unit-of-work handle
+the API accepts for your connection style — a psycopg cursor, the
+connection itself, or a `UnitOfWork` scope; the demos pass cursors,
+the engine accepts any of them because execution is duck-typed on
+`execute`. All write APIs are `async`.
 
 ## Job type registration — complete valid shape
 
@@ -83,7 +87,7 @@ JobTypeSpec(
     schedule=None,                  # CronSpec for recurring execution
     human_task=HumanTaskOptions(    # human.* only
         assignee_role="role",
-        due_in_seconds=None,        # sets due_at for escalation
+        due_in_seconds=None,        # sets due_at; escalate_overdue() reassigns
         display_fields=(),          # inbox summary card fields
         route=None, quick_actions=(), form_schema=None),
     is_human=False,                 # human.* step: parks run, no worker claim
@@ -124,8 +128,10 @@ time; use the `${{ }}` form everywhere.
 | Resume failed run | `wf.resume_run(conn, run_id, ctx)` | done steps never re-execute |
 | Resume one step | `wf.resume_step(conn, run_id, step_id, ctx)` | |
 | List my tasks | `human.my_tasks(conn, actor, roles=...)` | app owns role mapping |
+| Reassign stale tasks | `human.escalate_overdue(conn, older_than_days=N, to_role="lead")` | built-in escalation — run from your scheduler/sweep |
 | Complete human task | `human.claim` then `human.complete(conn, job_id, actor, result, roles=...)` | strict: completing unclaimed raises |
 | Resolve external wait | `jobs.signal(conn, job_id, result)` / `jobs.signal_failure(conn, job_id, error)` | inside YOUR transaction, with your domain writes |
+| Replay DLQ entry | `MonitoringService(storage).dlq_replay(uow, dlq_id, ctx)` (`keelflow.engine.monitoring`) | resumes the owning run when the job belongs to a workflow step |
 | Enqueue standalone job | `jobs.builder(type).payload({...}).context(ctx).enqueue(tx)` | |
 | Publish domain event | `EventBus.publish` | one job per declared reaction, atomically |
 

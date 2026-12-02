@@ -25,6 +25,12 @@ spelunking is needed for the common cases.
 3. Fix the cause OUTSIDE the engine first (correct the row, restore
    the provider, clear the chaos flag). Resuming without fixing
    re-fails deterministically.
+Note on parallel branches: steps are independent — when one branch
+fails terminally, siblings that already succeeded stay `done`; the run
+itself terminalizes `failed` once no progress is possible, and resume
+re-executes only the failed lineage. A perpetually failing branch
+blocks the RUN's terminal success but never undoes its siblings.
+
 4. Resume:
    - whole run: `wf.resume_run(conn, run_id, ctx)` — failed/rejected
      step resets to `queued`, successful steps stay `done`, same run id.
