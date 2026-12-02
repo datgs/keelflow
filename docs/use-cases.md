@@ -387,6 +387,14 @@ flowchart TD
 | React to an event after it commits, without silent loss | Use case 6: `keelflow_outbox` + fan-out jobs | Implemented (decision 0002): reactions are jobs with retry/DLQ |
 | Publish events to another system through a broker | Use case 7: application outbox + relay/CDC | Application-owned integration; not the purpose of the current EventBus |
 
+**This document covers the job/event/outbox integration archetypes.**
+Workflow-composition use cases — human-in-the-loop approval chains,
+external-callback waits, AI pipelines, bulk fan-in, state-machine-driven
+flows — are mapped to primitives and valid configurations in the adopter-facing
+[use-case decision guide](../src/keelflow/adoption/decision-guide.md);
+read that first when choosing how to build, and return here when the
+integration boundary (transactions, databases, brokers) is the question.
+
 If you only need internal jobs and Keelflow shares the application's database,
 start with Use case 1. When a separate database boundary appears, choose use
 case 4 (application outbox + relay, atomic intents) or use case 5 (job-first
