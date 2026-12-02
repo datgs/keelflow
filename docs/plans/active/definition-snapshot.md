@@ -240,23 +240,41 @@ consumes it.
     when the run carries a trigger entity (`triggered_by_entity_type`
     set); standalone runs have no entity to move and resume normally
     — the missing-back-action guard must not fire for them.
-18. **Failure-job spawn is deduplicated per open task (bug fix
-    bundled).** Verified defect amplified by revert-then-resume:
-    `run_reopen` resets `callback_state` to pending, so every
-    re-failure re-fires the callback and `_spawn_failure_task`
-    inserts ANOTHER human fix task (workflow.py:466-468) — each
-    failed resume attempt against a still-diverged definition spams
-    a new task for the same incident, and ordinary repeated failures
-    have the same property. Pinned rule: `_spawn_failure_task`
-    skips creation when an OPEN (non-terminal) job of that failure
-    type already exists for the same entity. Semantics that fall
-    out, all correct: the first failure creates the fix task;
-    re-failures while it is still open add nothing (the open task
-    already represents "this needs fixing"); once the task is
-    completed/released-to-terminal, a NEW failure spawns a fresh
-    task — recurrence after resolution is a new incident and must
-    be visible. This rule is general (not drift-specific) and
-    idempotent inside the same transaction as the callback.
+18. **Failure-job spawn is deduplicated per run (bug fix bundled).**
+    Verified defect amplified by revert-then-resume: `run_reopen`
+    resets `callback_state` to pending, so every re-failure re-fires
+    the callback and `_spawn_failure_task` inserts ANOTHER human fix
+    task (workflow.py:466-468) — each failed resume attempt against
+    a still-diverged definition spams a new task for the same
+    incident, and ordinary repeated failures have the same property.
+    Pinned rule, revised after review of the per-entity alternative:
+    - Dedup key is (failure type, **run id**), not entity. Rationale:
+      the incident IS the run. Per-entity dedup has two verified
+      failure modes: (a) a still-open fix task from a recovered
+      incident would falsely suppress the task of a genuinely NEW
+      incident on the same entity — nothing in the recovery path
+      auto-closes the old task; (b) two distinct runs failing the
+      same entity are distinct incidents and both deserve
+      visibility. Per-run dedup has neither problem and still
+      solves the original spam: the same run re-failing after
+      resume never duplicates its fix task.
+    - The failure task payload gains `run_id` (alongside
+      entity_type/entity_id). This is required for the dedup check
+      and independently valuable: today the human receiving the fix
+      task has no durable link back to the run they must resume.
+    - Atomicity needs no new mechanism: same-run terminalizations
+      are serialized by the existing `FOR UPDATE` run-row lock in
+      `advance_run`, so two transactions cannot concurrently spawn
+      for the same run. Distinct runs spawning concurrently is
+      correct behavior, not a race.
+    - Recurrence after resolution: once the task terminalizes, a
+      re-failure of the same run spawns a fresh task — a recurrence
+      after resolution is operationally new and must be visible.
+    - Explicit non-goal: auto-cancelling the fix task when the run
+      later succeeds. The natural operator flow already closes the
+      loop (human claims the fix task, repairs, completes it, then
+      resumes the run); auto-cancelling human-owned work is
+      ownership-sensitive and would fight that flow.
 
 ## Scope
 
@@ -354,9 +372,11 @@ concern, not needed for FlowUI execution graphs of workflows).
   before advance; verified defect affecting both drift re-fail and
   synchronous completion paths, bundled as a bug fix with regression
   coverage. Applies only to entity-triggered runs.
-- 2026-12-01: failure_job spawn deduplicated per open task per
-  entity — re-failures never spam duplicate fix tasks; recurrence
-  after resolution still surfaces.
+- 2026-12-01: failure_job spawn deduplicated per (type, run id)
+  after review rejected per-entity dedup — same-run re-failures
+  never spam; distinct incidents stay visible; payload gains
+  run_id; atomicity rides the existing run-row lock; auto-close
+  on success is a documented non-goal.
 
 ## Validation
 
@@ -394,10 +414,16 @@ concern, not needed for FlowUI execution graphs of workflows).
   resume on a triggered run whose retry completes synchronously →
   entity ends in the success state, no missing-transition rollback.
 - Positive (failure-job dedup): triggered run drifts with
-  `failure_job` configured → exactly one fix task exists; resume
-  against the still-diverged definition → run re-fails, entity
-  coherent, and the fix-task count is STILL one. After the task is
-  completed, a fresh failure spawns a new task (recurrence visible).
+  `failure_job` configured → exactly one fix task exists, its
+  payload carries the run id; resume against the still-diverged
+  definition → run re-fails, entity coherent, and the fix-task
+  count is STILL one. After the task is completed, a re-failure
+  spawns a new task (recurrence visible).
+- Positive (incident separation): two DIFFERENT runs of the same
+  entity both fail → two fix tasks exist (distinct incidents stay
+  visible). A recovered run followed by a NEW failure on the same
+  entity also yields a new task — no false suppression by the old
+  incident's open task.
 - Positive (standalone resume): a run without a trigger entity,
   pure drift failure, definition reverted → `resume_run` succeeds
   without any back-action lookup.
