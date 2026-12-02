@@ -14,6 +14,12 @@ Start with the smallest authoritative surface.
 - `traceability.md`: numbered matrix mapping principles ↔ use cases ↔
   demos — start here when asking "where is X demonstrated?"
 - `security.md`: data access, telemetry, and admin/MCP boundaries.
+- `compatibility.md`: Python/PostgreSQL/backend support matrix — what is
+  supported, what CI proves, what is untested.
+- `api-stability.md`: deprecation and breaking-change policy by release
+  phase (alpha vs beta+), and what counts as public API.
+- `known-limitations.md`: honest list of non-features, accepted gaps, and
+  beta-blocking items.
 - `../spec/`: language-agnostic schema, lifecycle, context, and conformance
   contract.
 - `../README.md`: product overview, quickstart, feature matrix, dispatch

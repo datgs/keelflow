@@ -9,9 +9,28 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # compat matrix evidence — see docs/compatibility.md. Matrix is
+    # deliberate, not exhaustive: python3.12 x pg16 is the primary
+    # combination (full suite); the other axes run the same suite to
+    # prove the version floor claims. Keep the matrix small — the suite
+    # is integration-heavy and every cell costs ~10 minutes.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: "3.12"
+            pg: "16-alpine"
+          - python: "3.11"
+            pg: "16-alpine"
+          - python: "3.13"
+            pg: "16-alpine"
+          - python: "3.12"
+            pg: "14-alpine"
+          - python: "3.12"
+            pg: "17-alpine"
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:${{ matrix.pg }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: keelflow
@@ -26,6 +45,9 @@ jobs:
       KEELFLOW_TEST_DSN: postgresql://postgres:postgres@localhost:5544/keelflow_test
       KEELFLOW_DSN: postgresql://postgres:postgres@localhost:5544/keelflow_test
       UV_CACHE_DIR: /tmp/uv-cache
+      # uv downloads and uses the matrix interpreter — this is what makes
+      # the python axis real rather than whatever the runner image ships
+      UV_PYTHON: ${{ matrix.python }}
 
     steps:
       - uses: actions/checkout@v4
