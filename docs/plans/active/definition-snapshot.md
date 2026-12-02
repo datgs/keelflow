@@ -236,7 +236,27 @@ consumes it.
     loudly before reopening anything — never silently skipping the
     entity. This ordering fix is not drift-specific: it repairs the
     same inversion for ordinary failure resumes and must be tested
-    for both.
+    for both. Scope clarification: the back-transition applies ONLY
+    when the run carries a trigger entity (`triggered_by_entity_type`
+    set); standalone runs have no entity to move and resume normally
+    — the missing-back-action guard must not fire for them.
+18. **Failure-job spawn is deduplicated per open task (bug fix
+    bundled).** Verified defect amplified by revert-then-resume:
+    `run_reopen` resets `callback_state` to pending, so every
+    re-failure re-fires the callback and `_spawn_failure_task`
+    inserts ANOTHER human fix task (workflow.py:466-468) — each
+    failed resume attempt against a still-diverged definition spams
+    a new task for the same incident, and ordinary repeated failures
+    have the same property. Pinned rule: `_spawn_failure_task`
+    skips creation when an OPEN (non-terminal) job of that failure
+    type already exists for the same entity. Semantics that fall
+    out, all correct: the first failure creates the fix task;
+    re-failures while it is still open add nothing (the open task
+    already represents "this needs fixing"); once the task is
+    completed/released-to-terminal, a NEW failure spawns a fresh
+    task — recurrence after resolution is a new incident and must
+    be visible. This rule is general (not drift-specific) and
+    idempotent inside the same transaction as the callback.
 
 ## Scope
 
@@ -333,7 +353,10 @@ concern, not needed for FlowUI execution graphs of workflows).
 - 2026-12-01: resume ordering inverted — entity back-transition
   before advance; verified defect affecting both drift re-fail and
   synchronous completion paths, bundled as a bug fix with regression
-  coverage.
+  coverage. Applies only to entity-triggered runs.
+- 2026-12-01: failure_job spawn deduplicated per open task per
+  entity — re-failures never spam duplicate fix tasks; recurrence
+  after resolution still surfaces.
 
 ## Validation
 
@@ -370,6 +393,14 @@ concern, not needed for FlowUI execution graphs of workflows).
 - Positive (ordering regression, non-drift): ordinary step-failure
   resume on a triggered run whose retry completes synchronously →
   entity ends in the success state, no missing-transition rollback.
+- Positive (failure-job dedup): triggered run drifts with
+  `failure_job` configured → exactly one fix task exists; resume
+  against the still-diverged definition → run re-fails, entity
+  coherent, and the fix-task count is STILL one. After the task is
+  completed, a fresh failure spawns a new task (recurrence visible).
+- Positive (standalone resume): a run without a trigger entity,
+  pure drift failure, definition reverted → `resume_run` succeeds
+  without any back-action lookup.
 - Positive (resume recovery): pure drift-failed run (no failed
   steps), definition reverted to the original document (hash matches
   again) → `resume_run` no longer raises "no resumable step", the
