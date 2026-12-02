@@ -513,14 +513,16 @@ def run_worker(
     kernel=None,
     storage: Storage | None = None,
     queues: list[chancy.Queue] | None = None,
-    prefix: str = "keelflow_kernel_",
 ) -> None:
     """Run a kernel worker claiming keelflow jobs. Blocks until SIGINT/SIGTERM.
 
     `kernel=None` (default) bootstraps a NativeKernel owned by this
     process. Pass `ChancyKernel` explicitly to opt into Chancy; the
     helper owns and closes its client only in that bootstrap path.
-    `prefix` configures Chancy's kernel tables when Chancy is selected.
+    Kernel table prefixes belong to the kernel construction —
+    `chancy.Chancy(dsn, prefix=...)` — never to this helper (the
+    parameter existed historically, did nothing on the native path,
+    and silently misconfigured deployments; removed in 0.1.0a4).
 
     Pass `kernel=` to run a caller-owned Kernel adapter (e.g.
     `NativeKernel`, `SQLiteKernel`): the helper configures dispatch,

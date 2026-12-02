@@ -5,6 +5,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Removed (breaking, alpha)
+
+- `run_worker`'s `prefix` parameter — it was dead on every path since
+  the kernel port (native bootstraps ignore it; chancy clients carry
+  their own prefix at construction), yet the docstring claimed it
+  configured kernel tables. Demo workers and even engine tests passed
+  it believing it mattered. Passing it now raises `TypeError` loudly.
+  Prefix configuration lives where it always belonged:
+  `chancy.Chancy(dsn, prefix=...)` or the CLI `--prefix` flag.
+
 ### Added
 
 - Operator console (`keelflow serve`): contract-first monitoring and

@@ -22,9 +22,9 @@ keelflow init-db / upgrade-db   # schema management (alembic-versioned)
   application must agree on kernel + prefix. NativeKernel is the
   default everywhere; Chancy is opt-in. When using Chancy, pass
   `--kernel chancy` AND the same `--prefix` to every process. In code,
-  construct the kernel explicitly (`ChancyKernel(client)`) — passing
-  only a `prefix=` string to `run_worker` is silently ignored (known
-  footgun).
+  construct the kernel explicitly (`ChancyKernel(client)`); the
+  historical `prefix=` argument on `run_worker` was removed in 0.1.0a4
+  (it never did anything — passing it now errors loudly).
 - `serve` runs the operator console: runs, graph overlays, step series,
   resume actions, entity views. No auth — localhost/ops-network only.
 

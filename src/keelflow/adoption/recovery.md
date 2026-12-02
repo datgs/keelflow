@@ -85,9 +85,9 @@ Rules:
 1. Is the worker process running and connected to the SAME database?
 2. Kernel alignment: the worker and the app must use the same kernel
    backend and prefix. A worker defaulting to NativeKernel cannot see
-   jobs pushed through a Chancy kernel — and a bare `prefix=` argument
-   to `run_worker` is silently ignored without an explicit kernel
-   (a known footgun; always construct the kernel explicitly).
+   jobs pushed through a Chancy kernel. Always construct the kernel
+   explicitly — the old bare `prefix=` argument on `run_worker` was a
+   silent no-op and has been removed (it now errors loudly).
 3. `keelflow serve` and `keelflow worker` need `--kernel chancy` (and
    matching `--prefix`) when the app pushes through Chancy.
 4. HumanTaskService constructed without the kernel → human completions

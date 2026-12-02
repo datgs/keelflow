@@ -86,7 +86,7 @@ def cmd_worker(args) -> None:
             executor=chancy.Executor.Async, eager_polling=True)
             for name, c in (q.split("@") for q in args.queue)]
     run_worker(registry=registry, dsn=dsn, kernel=kernel,
-               queues=queues, prefix=args.prefix)
+               queues=queues)
 
 
 def cmd_scheduler(args) -> None:

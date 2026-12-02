@@ -138,7 +138,7 @@ def test_explicit_chancy_bootstrap(monkeypatch, caplog):
     client = _FakeChancyClient("postgresql://x", prefix="p_")
     from keelflow.engine.chancy_kernel import ChancyKernel
     worker_mod.run_worker(
-        InMemoryRegistry(), kernel=ChancyKernel(client), prefix="p_")
+        InMemoryRegistry(), kernel=ChancyKernel(client))
 
     assert client.log[0] == "enter" and client.log[-1] == "exit"
     assert any(isinstance(e, tuple) and e[0] == "declare"
@@ -157,6 +157,17 @@ def test_injected_kernel_bootstrap(monkeypatch):
     assert kernel.worker.state == {"started": 1, "waited": 1, "stopped": 1}
     # dispatch configured with the kernel's own dsn
     assert os.environ[worker_mod.DSN_ENV] == kernel.dsn
+
+
+def test_prefix_argument_removed_loudly(monkeypatch):
+    """Regression: `prefix` was a dead parameter that silently
+    misconfigured deployments (worker docstring claimed it configured
+    chancy tables; it never did anything on any path). Removed in
+    0.1.0a4 — passing it must now fail loudly at the call site."""
+    monkeypatch.delenv(worker_mod.DSN_ENV, raising=False)
+    with pytest.raises(TypeError, match="prefix"):
+        worker_mod.run_worker(
+            InMemoryRegistry(), kernel=_FakeKernel(), prefix="x_")
 
 
 def test_injected_kernel_rejects_chancy_queues(monkeypatch):
