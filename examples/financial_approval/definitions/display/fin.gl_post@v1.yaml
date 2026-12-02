@@ -1,0 +1,7 @@
+# GlPostH outputs: journal_entries (count).
+output:
+  entries:
+    journal_entries:
+      type: number
+      label: Journal entries
+      params: {unit: entries}

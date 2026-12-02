@@ -28,6 +28,9 @@ VENDORS = [
 
 # (ref, vendor_idx, ccy, amount, urgent, [line amounts…])
 # 1 blank invoice_no is injected to fail one line in pay_lines.
+# vendor_idx is 0-based into VENDORS but demo_vendors.id is a 1-based
+# SERIAL — store (idx+1). (Found via the operator console: every run
+# failed in vendor_enrich on a missing vendor row.)
 REQUESTS = [
     ("PAY-0001", 0, "USD",  18_400.00, False, [7_000.00, 6_400.00, 5_000.00]),
     ("PAY-0002", 1, "VND",  42_000.00, True,  [20_000.00, 22_000.00]),
@@ -55,7 +58,7 @@ async def main() -> None:
                 " (ref, vendor_id, currency, amount, urgent)"
                 " VALUES (%s,%s,%s,%s,%s)"
                 " ON CONFLICT (ref) DO NOTHING RETURNING id",
-                (ref, vidx, ccy, amount, urgent))).fetchone()
+                (ref, vidx + 1, ccy, amount, urgent))).fetchone()
             rid = row[0] if row else (await (await conn.execute(
                 "SELECT id FROM demo_pay_requests WHERE ref=%s",
                 (ref,))).fetchone())[0]

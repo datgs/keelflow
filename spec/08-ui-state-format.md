@@ -75,9 +75,15 @@ contract service produces the final series in exactly this order:
 producer order → hide → entries config → pinned-first reorder
 ```
 
-1. **Producer order.** The producer emits entries for every key of the
-   data object in natural insertion order (Python dict order — the
-   order the application wrote the data). Depth-1 flattening applies.
+1. **Producer order.** Entries are emitted for every key of the data
+   object, depth-1 flattened. Baseline ordering is **alphabetical by
+   key** — deliberately NOT insertion order: engine data persists
+   through JSONB, which does not preserve object key order (Postgres
+   normalizes keys length-then-alphabetically), so "the order the
+   application wrote the data" does not survive storage. Alphabetical
+   is the only deterministic, storage-independent baseline. Ordering
+   that carries meaning belongs in `pinned` (step 4), never in
+   authoring order.
 2. **Hide.** Drop entries whose key is in the config's `hide` list or
    whose entry override sets `hide: true`. Nothing else may remove an
    entry.
@@ -86,10 +92,10 @@ producer order → hide → entries config → pinned-first reorder
    inferred values wholesale (params are replaced, not merged — partial
    param inheritance is a source of silent misrendering).
 4. **Pinned-first reorder.** Entries whose effective `pinned` is true
-   move to the front, preserving their relative order; unpinned entries
-   keep their producer order. No other reordering exists — config
-   cannot express arbitrary ordering (deliberately; ordering that
-   matters should live in the producer or in pinned).
+   move to the front, preserving their relative (alphabetical) order;
+   unpinned entries keep the alphabetical baseline. No other reordering
+   exists — config cannot express arbitrary ordering (deliberately;
+   ordering that matters belongs in pinned).
 
 Type inference for keys WITHOUT an explicit config entry:
 

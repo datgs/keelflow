@@ -1,0 +1,12 @@
+# TaxCalcH outputs: tax (decimal string), rate, country.
+output:
+  entries:
+    tax:
+      type: currency
+      params: {currency: USD}
+      pinned: true
+    rate:
+      type: number
+      label: Tax rate
+      params: {decimals: 2}
+    country: {type: badge}

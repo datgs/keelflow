@@ -1,0 +1,10 @@
+# BudgetCheckH outputs: headroom (decimal string), within_budget.
+output:
+  entries:
+    within_budget:
+      type: boolean
+      params: {labels: [within budget, over budget]}
+      pinned: true
+    headroom:
+      type: currency
+      params: {currency: USD}

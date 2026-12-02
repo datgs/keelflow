@@ -1,0 +1,12 @@
+# SanctionScreenH outputs: hit (bool), score, list.
+output:
+  entries:
+    hit:
+      type: boolean
+      label: Sanction hit
+      params: {labels: [HIT, clear]}
+      pinned: true
+    score:
+      type: number
+      params: {decimals: 3}
+    list: {type: text, label: Screening list}

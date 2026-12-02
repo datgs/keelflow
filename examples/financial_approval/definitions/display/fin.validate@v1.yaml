@@ -1,0 +1,12 @@
+# ValidateH outputs: line_total (decimal-as-string), line_count, ref.
+output:
+  entries:
+    line_total:
+      type: currency
+      label: Line total
+      params: {currency: USD}
+      pinned: true
+    line_count:
+      type: number
+      label: Lines
+    ref: {type: code, label: Request ref}

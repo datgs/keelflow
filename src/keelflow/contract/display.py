@@ -88,8 +88,10 @@ def merge_series(
     hidden = set((config or {}).get("hide") or [])
     pinned_keys = set((config or {}).get("pinned") or [])
 
-    # 1. producer order (dict insertion order, depth-1 flattened)
-    flat = _flatten(data)
+    # 1. producer order — alphabetical by key, NOT insertion order:
+    # JSONB persistence destroys authoring order (spec/08 §4), so the
+    # only deterministic storage-independent baseline is sorted keys.
+    flat = sorted(_flatten(data), key=lambda kv: kv[0])
 
     # 2. hide
     visible = [(k, v) for k, v in flat if k not in hidden]

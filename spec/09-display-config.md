@@ -51,7 +51,13 @@ Explicitly NOT in V1: `html` (never — XSS), `image`, `markdown`,
 `chart`, any expression/templating type. `table` renders only flat
 objects with scalar values — nested content is `json`. Types are
 value-checked at render time: a `currency` entry whose value is a
-string renders the raw value with a type-mismatch badge, never a crash.
+string renders the raw value with a type-mismatch badge, never a crash
+— with ONE exception: `currency`/`number`/`duration` accept numeric
+strings (`"42500.00"`), because decimal-as-string is the lossless
+financial representation (JSON float64 cannot represent all decimals)
+and AI/financial producers use it pervasively. The renderer parses the
+string for formatting; non-numeric strings still earn the mismatch
+badge.
 
 Enum guidance: JSON data carries no enum information — a string is just
 a string — so enum rendering is always config-declared, never inferred.

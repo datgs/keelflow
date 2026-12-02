@@ -1,0 +1,7 @@
+# Approval steps carry the fan-in context in their input wiring.
+input:
+  entries:
+    request_id:
+      type: entity-link
+      label: Pay request
+      pinned: true

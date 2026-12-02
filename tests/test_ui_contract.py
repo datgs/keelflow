@@ -109,9 +109,12 @@ async def env(db):
 # ── pure unit: series merge pipeline (spec/08 §4) ────────────────
 
 
-def test_series_producer_order_preserved():
+def test_series_baseline_order_alphabetical():
+    """spec/08 §4 amendment: baseline is alphabetical, NOT insertion
+    order — JSONB persistence destroys authoring order, so sorted keys
+    are the only deterministic storage-independent baseline."""
     series = merge_series({"zeta": 1, "alpha": 2, "mid": 3})
-    assert [e.key for e in series] == ["zeta", "alpha", "mid"]
+    assert [e.key for e in series] == ["alpha", "mid", "zeta"]
 
 
 def test_series_hide_and_entry_hide():

@@ -42,6 +42,15 @@ describe("EntryValue", () => {
     expect(screen.getByText(/\$1,250\.50/)).toBeInTheDocument();
   });
 
+  it("currency accepts numeric strings (decimal-as-string, spec/09)", () => {
+    renderValue(entry({
+      type: "currency", value: "42500.00",
+      params: { currency: "USD" },
+    }));
+    expect(screen.getByText(/\$42,500\.00/)).toBeInTheDocument();
+    expect(screen.queryByText(/expected number/)).not.toBeInTheDocument();
+  });
+
   it("currency type-mismatch renders raw + badge instead of crashing", () => {
     renderValue(entry({
       type: "currency", value: "not-a-number",

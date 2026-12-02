@@ -99,6 +99,43 @@ Seeded requests cover every branch: `PAY-0003` (120k USD) scores
 `fx` wait + `treasury` step; `PAY-0001` has one blank `invoice_no` → one
 per-row error inside the bulk pass.
 
+
+## Operator console
+
+The app UI is the business-persona surface (requests, inbox, provider
+callbacks). The operator surface is the standalone console:
+
+```bash
+# one-time: start operator-interesting runs on top of the base seed
+uv run --package keelflow-demo-financial \
+    python -m financial_approval.seed_console
+
+keelflow serve \
+  --registry financial_approval.registry:build_registry \
+  --definitions-dir examples/financial_approval/definitions \
+  --dsn "$KEELFLOW_DSN" \
+  --kernel chancy --prefix keelflow_kernel_fin_ \
+  --port 8420
+```
+
+→ http://localhost:8420 — no auth, localhost/ops-network only.
+
+What to look at:
+
+- **Definitions → `fin.pay_run@v1`** — the 23-step DAG: parallel risk
+  fan-out (fx/tax/budget/sanction/bank_pre), conditional approval
+  chains (`if:` guards on edges), bulk payment lines, external waits.
+  The strongest layout exercise in the demo suite.
+- **Runs** — PAY-0003 (large amount) progresses into the high-risk
+  approval chain; watch `risk_score` fan in from five parallel checks.
+  PAY-0004 has the chaos flag on: `sanction` burns retries and the run
+  terminalizes failed — read the error series in the side panel, then
+  clear the flag (`POST /requests/4/toggle-fail` in the app UI) and
+  resume the step from the console.
+- Step outputs render through `definitions/display/` — money uses
+  decimal-as-string coercion (spec/09), risk levels render as
+  toned badges (low/medium/high), booleans carry domain labels.
+
 ## Tests
 
 `tests/test_financial.py` drives real runs through a live worker +

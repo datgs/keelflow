@@ -133,22 +133,35 @@ export function EntryValue({ entry }: { entry: SeriesEntry }) {
   switch (type) {
     case "text":
       return <span className="whitespace-pre-wrap">{String(value)}</span>;
-    case "number":
-      return <span className="tabular-nums">{formatNumber(value, params)}</span>;
+    case "number": {
+      // numeric strings are the lossless decimal representation
+      // (spec/09) — parse for formatting, badge the truly non-numeric
+      const num = typeof value === "number" ? value
+        : typeof value === "string" && value.trim() !== "" && !Number.isNaN(Number(value))
+          ? Number(value) : null;
+      if (num === null) return mismatch("number");
+      return <span className="tabular-nums">{formatNumber(num, params)}</span>;
+    }
     case "currency": {
-      if (typeof value !== "number") return mismatch("number");
+      const num = typeof value === "number" ? value
+        : typeof value === "string" && value.trim() !== "" && !Number.isNaN(Number(value))
+          ? Number(value) : null;
+      if (num === null) return mismatch("number");
       const cur = (params?.currency as string) ?? "USD";
       return (
         <span className="tabular-nums">
-          {value.toLocaleString(undefined, { style: "currency", currency: cur })}
+          {num.toLocaleString(undefined, { style: "currency", currency: cur })}
         </span>
       );
     }
     case "datetime":
       return <span>{formatDatetime(value, params)}</span>;
     case "duration": {
-      if (typeof value !== "number") return mismatch("number");
-      const ms = (params?.unit as string) === "milliseconds" ? value : value * 1000;
+      const num = typeof value === "number" ? value
+        : typeof value === "string" && !Number.isNaN(Number(value))
+          ? Number(value) : null;
+      if (num === null) return mismatch("number");
+      const ms = (params?.unit as string) === "milliseconds" ? num : num * 1000;
       const s = ms / 1000;
       const text =
         s < 60 ? `${s.toFixed(1)}s`

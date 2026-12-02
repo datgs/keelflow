@@ -1,0 +1,5 @@
+# ReconcileH outputs: reconciled, method.
+output:
+  entries:
+    reconciled: {type: boolean, params: {labels: [reconciled, unreconciled]}}
+    method: {type: text}

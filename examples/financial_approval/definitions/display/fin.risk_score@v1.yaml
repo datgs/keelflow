@@ -1,0 +1,9 @@
+# RiskScoreH outputs: risk ∈ low|medium|high — the badge+tones enum case.
+output:
+  entries:
+    risk:
+      type: badge
+      pinned: true
+      params:
+        tones: {low: success, medium: warning, high: danger}
+        tone: neutral

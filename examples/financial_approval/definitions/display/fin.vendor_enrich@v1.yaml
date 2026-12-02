@@ -1,0 +1,8 @@
+# VendorEnrichH outputs: vendor, country, bank_ref, currency, urgent.
+output:
+  entries:
+    vendor: {type: text, pinned: true}
+    country: {type: badge}
+    bank_ref: {type: code, label: Bank reference}
+    currency: {type: badge, params: {tone: info}}
+    urgent: {type: boolean, params: {labels: [urgent, standard]}}
