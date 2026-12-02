@@ -231,16 +231,20 @@ async def resume(request: Request, rid: int, run_id: str):
 
 @app.post("/requests/{rid}/cancel/{run_id}")
 async def cancel_run(request: Request, rid: int, run_id: str):
-    """Cancel the run's active job — records a durable cancel request."""
+    """Cancel the run's active jobs — durable cancel request on each.
+    Parallel branches mean up to several machine jobs can be active at
+    once; cancelling only the newest would leave siblings running while
+    the UI implies the run stopped. Cancellation is cooperative:
+    already-running handlers drain unless they checkpoint."""
     ctx = _ctx(request)
     async with await _conn() as conn:
-        job = await (await conn.execute(
+        rows = await (await conn.execute(
             "SELECT j.id FROM keelflow_jobs j"
             " JOIN keelflow_step_runs sr ON sr.job_id=j.id"
             " WHERE sr.run_id=%s AND j.status IN"
-            "   ('queued','waiting','claimed','running')"
-            " ORDER BY j.created_at DESC LIMIT 1", (run_id,))).fetchone()
-        if job:
+            "   ('queued','waiting','claimed','running')",
+            (run_id,))).fetchall()
+        for job in rows:
             await app.state.jobs.cancel(str(job["id"]), ctx)
     return RedirectResponse(f"/requests/{rid}?as={ctx.actor.id}",
                             status_code=303)
@@ -334,8 +338,22 @@ def _provider_result(check_type: str, ok: bool) -> dict:
 @app.post("/integrations/{prov}/callback")
 async def provider_callback(request: Request, prov: str,
                             provider_ref: str = Form(...),
-                            outcome: str = Form("verified")):
-    """Provider webhook endpoint (app-owned)."""
+                            outcome: str = Form("verified"),
+                            token: str = Form("")):
+    """Provider webhook endpoint (app-owned).
+
+    SECURITY BOUNDARY — read before copying: this endpoint resolves
+    payment-releasing waits, so a REAL deployment must authenticate the
+    provider (shared secret, signature verification, or mTLS) BEFORE
+    touching correlation. The demo implements the shape: a shared
+    token checked when KEELFLOW_PROVIDER_TOKEN is set; unset means
+    localhost-demo-open, which is exactly the state you must not ship.
+    Also note the send side: a real POST to the provider must carry a
+    provider idempotency key — derive it from the deterministic
+    provider_ref, never regenerate per attempt."""
+    expected = os.environ.get("KEELFLOW_PROVIDER_TOKEN")
+    if expected is not None and token != expected:
+        return HTMLResponse("bad provider token", status_code=403)
     rid = None
     try:
         async with await _conn() as conn:

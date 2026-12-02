@@ -35,13 +35,6 @@ async def main() -> None:
                 " ON CONFLICT (number) DO NOTHING",
                 (num, vendor, amount, cur),
             )
-            await conn.execute(
-                "INSERT INTO keelflow_entity_state"
-                " (entity_type, entity_id, state)"
-                " VALUES ('invoice', %s, 'draft')"
-                " ON CONFLICT (entity_type, entity_id) DO NOTHING",
-                (num,),
-            )
         await conn.commit()
     print(f"seeded {len(SEED_INVOICES)} invoices into {DSN}")
 

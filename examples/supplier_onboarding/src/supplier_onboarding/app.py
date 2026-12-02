@@ -302,10 +302,20 @@ async def handle_bank_callback(conn, jobs, provider_ref: str,
 @app.post("/integrations/bank/callback")
 async def bank_callback(request: Request,
                         provider_ref: str = Form(...),
-                        outcome: str = Form("verified")):
+                        outcome: str = Form("verified"),
+                        token: str = Form("")):
     """Provider webhook endpoint (app-owned). The mock provider posts
     here; the app correlates the ref to the wait job, writes the check
-    result row, and resolves the wait in ONE transaction."""
+    result row, and resolves the wait in ONE transaction.
+
+    SECURITY BOUNDARY — read before copying: anyone reaching this
+    endpoint can forge a bank verification, so a REAL deployment must
+    authenticate the provider first (shared secret/signature/mTLS).
+    Demo shape: shared token enforced when KEELFLOW_PROVIDER_TOKEN is
+    set; unset means localhost-demo-open — never ship that state."""
+    expected = os.environ.get("KEELFLOW_PROVIDER_TOKEN")
+    if expected is not None and token != expected:
+        return HTMLResponse("bad provider token", status_code=403)
     sid = "suppliers"
     try:
         async with await _conn() as conn:

@@ -123,6 +123,13 @@ class QId(BaseModel):
     question_id: int
 
 
+class GenIn(BaseModel):
+    question_id: int
+    # chunks wired from the retrieve step of THIS run — never re-queried
+    # by question id across runs (that read sibling runs' outputs).
+    chunks: list[dict] = []
+
+
 class GenOut(BaseModel):
     question_id: int
 
@@ -134,6 +141,13 @@ class ScoreIn(BaseModel):
 
 class PubIn(BaseModel):
     question_id: int
+
+
+class ReviewDoneIn(BaseModel):
+    question_id: int
+    # human completion outputs wired from THIS run's review step
+    decision: str = "approve"
+    by: str = "?"
 
 
 def _dict_cur(tx):
@@ -247,18 +261,13 @@ class GenerateH(JobHandler):
     """'LLM call' — flaky/slow knobs; wrapped by timeout_seconds and the
     RetryPolicy backoff in the job spec."""
 
-    async def run(self, ctx: JobContext, payload: QId) -> JobResult:
+    async def run(self, ctx: JobContext, payload: GenIn) -> JobResult:
         cur = _dict_cur(ctx.uow)
-        # chunks come via run inputs — fetch the run's retrieve outputs
-        await cur.execute(
-            "SELECT sr.outputs FROM keelflow_step_runs sr"
-            " JOIN keelflow_workflow_runs r ON r.id=sr.run_id"
-            " WHERE sr.step_id='retrieve'"
-            " AND r.inputs->>'question_id'=%s"
-            " ORDER BY sr.created_at DESC LIMIT 1",
-            (str(payload.question_id),))
-        row = await cur.fetchone()
-        chunks = (row["outputs"] or {}).get("chunks", []) if row else []
+        # chunks arrive through input wiring from THIS run's retrieve
+        # step — hand-querying keelflow_step_runs by question_id here
+        # would read whichever run wrote latest, including a concurrent
+        # re-ask of the same question (cross-run contamination).
+        chunks = payload.chunks
         q_row = await (await cur.execute(
             "SELECT q FROM demo_rag_questions WHERE id=%s",
             (payload.question_id,))).fetchone()
@@ -283,21 +292,17 @@ class ScoreH(JobHandler):
 
 
 class ReviewCompleteH(JobHandler):
-    """Apply the human.review result to demo_rag_questions. Runs inside
-    the human-complete TX via on_job_finished outputs."""
+    """Apply the human.review result to demo_rag_questions. Runs as a
+    normal DAG step after the review completes; the human's decision
+    reaches it through input wiring, not through a re-query."""
 
-    async def run(self, ctx: JobContext, payload: PubIn) -> JobResult:
+    async def run(self, ctx: JobContext, payload: ReviewDoneIn) -> JobResult:
         cur = _dict_cur(ctx.uow)
-        await cur.execute(
-            "SELECT outputs FROM keelflow_step_runs sr"
-            " JOIN keelflow_workflow_runs r ON r.id=sr.run_id"
-            " WHERE sr.step_id='review' AND r.inputs->>'question_id'=%s"
-            " ORDER BY sr.created_at DESC LIMIT 1",
-            (str(payload.question_id),))
-        row = await cur.fetchone()
-        outputs = (row["outputs"] or {}) if row else {}
-        decision = outputs.get("decision", "approve")
-        reviewer = outputs.get("by", "?")   # caller passes the human's id
+        # decision/reviewer arrive through input wiring from THIS run's
+        # review step outputs — same cross-run contamination lesson as
+        # the generate step above.
+        decision = payload.decision
+        reviewer = payload.by
         await cur.execute(
             "UPDATE demo_rag_questions SET status=%s, reviewed_by=%s"
             " WHERE id=%s",
@@ -335,7 +340,7 @@ def build_registry() -> InMemoryRegistry:
     r.register_job_type(JobTypeSpec(
         type="rag.retrieve@v1", input_schema=QId, handler=RetrieveH))
     r.register_job_type(JobTypeSpec(
-        type="rag.generate@v1", input_schema=QId, handler=GenerateH,
+        type="rag.generate@v1", input_schema=GenIn, handler=GenerateH,
         retry=RetryPolicy(max_attempts=4, base_seconds=2),
         timeout_seconds=10))
     r.register_job_type(JobTypeSpec(
@@ -343,7 +348,7 @@ def build_registry() -> InMemoryRegistry:
     r.register_job_type(JobTypeSpec(
         type="rag.publish@v1", input_schema=PubIn, handler=PublishH))
     r.register_job_type(JobTypeSpec(
-        type="rag.review_done@v1", input_schema=PubIn,
+        type="rag.review_done@v1", input_schema=ReviewDoneIn,
         handler=ReviewCompleteH))
     r.register_job_type(JobTypeSpec(
         type="human.review@v1", input_schema=QId, handler=_NoopH,
@@ -367,7 +372,8 @@ def build_registry() -> InMemoryRegistry:
         steps=(
             StepSpec("retrieve", "rag.retrieve@v1", input=q),
             StepSpec("generate", "rag.generate@v1", needs=("retrieve",),
-                     input=q),
+                     input={"question_id": "${{ inputs.question_id }}",
+                            "chunks": "${{ steps.retrieve.outputs.chunks }}"}),
             StepSpec("score", "rag.score@v1", needs=("generate",),
                      input={"question_id": "${{ inputs.question_id }}",
                             "confidence": "${{ steps.generate.outputs.confidence }}"}),
@@ -379,7 +385,9 @@ def build_registry() -> InMemoryRegistry:
                      input=q),
             StepSpec("review_done", "rag.review_done@v1", needs=("review",),
                      if_expr="${{ steps.score.outputs.needs_review }} == True",
-                     input=q),
+                     input={"question_id": "${{ inputs.question_id }}",
+                            "decision": "${{ steps.review.outputs.decision }}",
+                            "by": "${{ steps.review.outputs.by }}"}),
         ),
     ))
     return r

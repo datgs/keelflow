@@ -211,11 +211,8 @@ async def create_invoice(request: Request,
         "INSERT INTO demo_invoices (number, vendor, amount)"
         " VALUES (%s, %s, %s) ON CONFLICT (number) DO NOTHING",
         (number, vendor, amount))
-    await c.execute(
-        "INSERT INTO keelflow_entity_state (entity_type, entity_id, state)"
-        " VALUES ('invoice', %s, 'draft')"
-        " ON CONFLICT (entity_type, entity_id) DO NOTHING",
-        (number,))
+    # no keelflow_entity_state insert: engine rows are never written
+    # directly — the first sm.transition creates the entity row itself.
     await c.close()
     return back(request, "/")
 

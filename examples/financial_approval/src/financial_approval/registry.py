@@ -112,12 +112,19 @@ def _audit(ctx, request_id: int, action: str, detail: dict) -> None:
 
 
 # ── machine handlers ───────────────────────────────────────────────────────
+async def _dict_cur(uow):
+    """One canonical way to get a dict-row cursor inside a handler:
+    the uow delegates to the psycopg connection at dispatch, so this
+    is always available. Never probe-and-fall-back — the silent
+    fallback swaps dict rows for tuples and corrupts every key access."""
+    return uow.connection.cursor(row_factory=dict_row)
+
+
 class ValidateH(JobHandler):
     """Intake: sum lines, ensure non-zero, mark submitted."""
 
     async def run(self, ctx, payload: Pay) -> JobResult:
-        cur = ctx.uow.connection.cursor(row_factory=dict_row) if hasattr(
-            ctx.uow, "connection") else ctx.uow
+        cur = await _dict_cur(ctx.uow)
         p = await _pay_row(cur, payload.request_id)
         if p is None:
             return JobResult(status="failed",
@@ -142,8 +149,7 @@ class DedupCheckH(JobHandler):
     this vendor with the same amount (deterministic mock)."""
 
     async def run(self, ctx, payload: Pay) -> JobResult:
-        cur = ctx.uow.connection.cursor(row_factory=dict_row) if hasattr(
-            ctx.uow, "connection") else ctx.uow
+        cur = await _dict_cur(ctx.uow)
         p = await _pay_row(cur, payload.request_id)
         dup = _h("dup", p["ref"], str(p["amount"])) % 97 == 0   # ~1%
         return JobResult(status="done", outputs={"possible_dup": dup})
@@ -151,8 +157,7 @@ class DedupCheckH(JobHandler):
 
 class VendorEnrichH(JobHandler):
     async def run(self, ctx, payload: Pay) -> JobResult:
-        cur = ctx.uow.connection.cursor(row_factory=dict_row) if hasattr(
-            ctx.uow, "connection") else ctx.uow
+        cur = await _dict_cur(ctx.uow)
         p = await _pay_row(cur, payload.request_id)
         await cur.execute(
             "SELECT name, country, bank_ref FROM demo_vendors WHERE id=%s",
@@ -168,8 +173,7 @@ class VendorEnrichH(JobHandler):
 # ── parallel risk checks (machine) — deterministic mock adapters ────────
 class TaxCalcH(JobHandler):
     async def run(self, ctx, payload: Pay) -> JobResult:
-        cur = ctx.uow.connection.cursor(row_factory=dict_row) if hasattr(
-            ctx.uow, "connection") else ctx.uow
+        cur = await _dict_cur(ctx.uow)
         p = await _pay_row(cur, payload.request_id)
         rate = Decimal("0.10")
         tax = (p["amount"] * rate).quantize(Decimal("0.01"))
@@ -181,8 +185,7 @@ class TaxCalcH(JobHandler):
 
 class BudgetCheckH(JobHandler):
     async def run(self, ctx, payload: Pay) -> JobResult:
-        cur = ctx.uow.connection.cursor(row_factory=dict_row) if hasattr(
-            ctx.uow, "connection") else ctx.uow
+        cur = await _dict_cur(ctx.uow)
         p = await _pay_row(cur, payload.request_id)
         # deterministic budget: headroom derived from ref
         headroom = Decimal(50_000 + _h("bud", p["ref"]) % 250_000)
@@ -194,8 +197,7 @@ class BudgetCheckH(JobHandler):
 
 class SanctionScreenH(JobHandler):
     async def run(self, ctx, payload: Pay) -> JobResult:
-        cur = ctx.uow.connection.cursor(row_factory=dict_row) if hasattr(
-            ctx.uow, "connection") else ctx.uow
+        cur = await _dict_cur(ctx.uow)
         p = await _pay_row(cur, payload.request_id)
         if p["fail_sanction"]:
             raise RuntimeError("sanction API timeout (simulated outage)")
@@ -213,8 +215,7 @@ class RiskScoreH(JobHandler):
     """Fan-in: combine the five check outputs → low|medium|high."""
 
     async def run(self, ctx, payload: Pay) -> JobResult:
-        cur = ctx.uow.connection.cursor(row_factory=dict_row) if hasattr(
-            ctx.uow, "connection") else ctx.uow
+        cur = await _dict_cur(ctx.uow)
         p = await _pay_row(cur, payload.request_id)
         await cur.execute(
             "SELECT check_type, result FROM demo_fin_checks"
@@ -241,8 +242,7 @@ class RiskScoreH(JobHandler):
 # ── GL + schedule machine steps (run only when every approval passed) ──
 class GlPostH(JobHandler):
     async def run(self, ctx, payload: Pay) -> JobResult:
-        cur = ctx.uow.connection.cursor(row_factory=dict_row) if hasattr(
-            ctx.uow, "connection") else ctx.uow
+        cur = await _dict_cur(ctx.uow)
         await cur.execute(
             "SELECT count(*) AS n FROM demo_pay_lines WHERE request_id=%s",
             (payload.request_id,))
@@ -261,8 +261,7 @@ class AccrualH(JobHandler):
 
 class ApScheduleH(JobHandler):
     async def run(self, ctx, payload: Pay) -> JobResult:
-        cur = ctx.uow.connection.cursor(row_factory=dict_row) if hasattr(
-            ctx.uow, "connection") else ctx.uow
+        cur = await _dict_cur(ctx.uow)
         p = await _pay_row(cur, payload.request_id)
         await _status(ctx, payload.request_id, "scheduled")
         terms = "immediate" if p["urgent"] else "net30"

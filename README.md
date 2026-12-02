@@ -261,7 +261,7 @@ Single-file feature demos: `examples/event_fanout.py` (publish-time
 fan-out, decision 0002), `examples/relay_crossdb.py` (framework relay
 across two databases, decision 0003), `examples/protection_key_crossdb.py`
 (job-first integration with validation, decision 0004),
-`examples/progress_heartbeat.py` (progress reporting + lease renewal).
+`examples/progress_heartbeat.py` (progress heartbeats + stale-progress watchdog).
 
 ## Layout
 

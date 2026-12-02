@@ -110,7 +110,7 @@ comment), converting demos to YAML definitions.
   - supplier seed autocommit + seed verification against scratch DB;
   - double-submit gating in 3 demos + behavior proof (second submit does
     not fork a second run).
-- [ ] R2 — Tier 2 fixes (T2.1–T2.7), verified by demo tests + targeted
+- [x] R2 — Tier 2 fixes (T2.1–T2.7), verified by demo tests + targeted
   behavior checks (rag concurrent-runs test for T2.3).
 - [ ] R3 — Tier 3 consistency (T3.1–T3.4) incl. the native/chancy decision
   implementation.

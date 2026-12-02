@@ -73,13 +73,15 @@ class PostLedgerH(JobHandler):
     """
 
     async def run(self, ctx, payload: InvPayload):
-        async with await psycopg.AsyncConnection.connect(
-            os.environ[DSN_ENV]
-        ) as probe:
-            row = await (await probe.execute(
-                "SELECT amount, fail_post FROM demo_invoices WHERE number=%s",
-                (payload.invoice_no,),
-            )).fetchone()
+        # probe through ctx.uow — the dispatch transaction. A fresh
+        # connection here would read outside the unit of work and do
+        # uncancellable work on every retry; everything the handler
+        # touches belongs in the one transaction.
+        cur = await ctx.uow.execute(
+            "SELECT amount, fail_post FROM demo_invoices WHERE number=%s",
+            (payload.invoice_no,),
+        )
+        row = await cur.fetchone()
         if row is None:
             return JobResult(status="failed",
                              error=f"invoice {payload.invoice_no} missing")

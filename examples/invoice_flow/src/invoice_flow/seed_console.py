@@ -84,13 +84,9 @@ async def main() -> None:
                 " ON CONFLICT (number) DO UPDATE SET fail_post=%s",
                 (number, vendor, amount, chaos, chaos),
             )
-            await conn.execute(
-                "INSERT INTO keelflow_entity_state"
-                " (entity_type, entity_id, state)"
-                " VALUES ('invoice', %s, 'draft')"
-                " ON CONFLICT (entity_type, entity_id) DO NOTHING",
-                (number,),
-            )
+            # no keelflow_entity_state insert — the first sm.transition
+            # below creates the entity row itself; engine tables are
+            # never written directly.
             await conn.commit()
             # drive real transitions in one committed sequence — submit
             # always; approve for the approved scenarios.

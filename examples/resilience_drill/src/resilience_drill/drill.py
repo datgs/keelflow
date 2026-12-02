@@ -73,14 +73,17 @@ class WriteRow(JobHandler):
 
     async def run(self, ctx, payload: Payload):
         await asyncio.sleep(0.8)
-        conn = await psycopg.AsyncConnection.connect(
-            _RUNTIME_DSN[0], autocommit=True)
-        try:
-            await conn.execute(
-                "INSERT INTO drill_results (item) VALUES (%s)"
-                " ON CONFLICT (item) DO NOTHING", (payload.item,))
-        finally:
-            await conn.close()
+        # business effect through ctx.uow — the dispatch transaction —
+        # like every well-formed handler. The drill exists to prove the
+        # engine's reliability contract; writing here through a side
+        # connection would bypass the very contract under test: a
+        # rescued re-execution must find either the row committed with
+        # its attempt or nothing at all. Idempotent-by-PK makes the
+        # at-least-once re-execution safe in the one case the UoW can't
+        # cover (crash after commit but before job-finish bookkeeping).
+        await ctx.uow.execute(
+            "INSERT INTO drill_results (item) VALUES (%s)"
+            " ON CONFLICT (item) DO NOTHING", (payload.item,))
         return JobResult(status="done", outputs={"item": payload.item})
 
 
