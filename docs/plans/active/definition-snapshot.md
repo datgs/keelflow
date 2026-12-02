@@ -64,7 +64,12 @@ consumes it.
      stays `failed` for drift: a distinct `drifted` outcome was
      considered and rejected — enum changes are breaking for trigger
      mapping and consumers, while the semantic need (explaining why)
-     is fully served by the text field.
+     is fully served by the text field. Lifecycle: `run_reopen`
+     clears `failure_reason` to NULL in the same write that flips
+     the run back to running — a stale drift diagnostic must not
+     survive a successful resume into a running or completed run;
+     if the advance re-drifts, the terminalization writes a fresh
+     reason in that same transaction.
    - Snapshot payload includes `format_version` as envelope metadata
      (NOT part of the hashed input — see decision 4 below).
 2. **Snapshot scope is exactly what `WorkflowDefinition` owns.**
@@ -360,8 +365,17 @@ concern, not needed for FlowUI execution graphs of workflows).
   NULL hash → legacy step-set comparison only; they do not gain semantic
   drift protection retroactively (impossible — no snapshot exists).
   Accepted, documented.
-- **Rollback:** columns are additive; downgrade drops them. Drift
-  detection downgrade restores step-set-only comparison. Lossless.
+- **Rollback:** columns are additive; downgrade drops them, and
+  that drop is DESTRUCTIVE to the new data — snapshots of completed
+  runs, hashes, and drift diagnostics are not re-derivable once
+  dropped (the whole point of the snapshot is that the registry no
+  longer holds that structure). Honest characterization: rollback
+  restores the pre-change engine behavior (step-set-only drift
+  comparison) but loses everything recorded under the new columns.
+  Acceptable under the alpha disposable-data posture, but any
+  deployment that cares about its run history must export or
+  back up the new columns BEFORE downgrading. The word "lossless"
+  must not appear in release notes for this change.
 
 ## Progress
 
@@ -488,6 +502,11 @@ concern, not needed for FlowUI execution graphs of workflows).
   steps), definition reverted to the original document (hash matches
   again) → `resume_run` no longer raises "no resumable step", the
   run reopens, advances, and completed steps are NOT replayed.
+- Positive (failure_reason lifecycle): drift-failed run reverted
+  and resumed to completion → `failure_reason` is NULL in the
+  running and completed states. Resume against a still-diverged
+  definition → the re-failure writes a fresh `failure_reason` in
+  the terminalizing transaction.
 - Negative (resume re-fail): drift-failed run, definition still
   diverged → `resume_run` re-fails with the drift diagnostic, no
   silent loop.
