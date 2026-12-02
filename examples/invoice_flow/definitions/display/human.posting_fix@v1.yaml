@@ -1,0 +1,13 @@
+# Failure payload (definition-snapshot work): entity_type / entity_id /
+# run_id — the run-link is the incident shortcut for the operator.
+input:
+  entries:
+    run_id:
+      type: run-link
+      label: Failed run
+      pinned: true
+    entity_id:
+      type: entity-link
+      label: Invoice
+      pinned: true
+    entity_type: {type: text, label: Entity type}

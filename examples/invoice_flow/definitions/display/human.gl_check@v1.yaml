@@ -1,0 +1,12 @@
+# gl_check input wiring (workflow definition): entity_type / entity_id /
+# journal_ref interpolated from the record step.
+input:
+  entries:
+    entity_id:
+      type: entity-link
+      label: Invoice
+      pinned: true
+    journal_ref:
+      type: code
+      label: Journal reference
+      pinned: true

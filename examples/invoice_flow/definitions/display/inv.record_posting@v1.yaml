@@ -1,0 +1,7 @@
+# RecordPostingH outputs: journal_ref only.
+output:
+  entries:
+    journal_ref:
+      type: code
+      label: Journal reference
+      pinned: true

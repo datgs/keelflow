@@ -44,6 +44,10 @@ templates.env.filters["json_pretty"] = lambda v: json.dumps(
     v, indent=2, default=str)
 templates.env.globals["perms_of"] = lambda uid: sorted(
     PERMISSIONS.get(uid, set()))
+# operator console URL for the header link — deployment-level setting,
+# not per-request state (no-auth localhost posture either way)
+templates.env.globals["console_url"] = os.environ.get(
+    "KEELFLOW_CONSOLE_URL", "http://127.0.0.1:8420")
 
 
 @asynccontextmanager

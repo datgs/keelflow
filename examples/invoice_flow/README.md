@@ -64,6 +64,52 @@ uv run uvicorn invoice_flow.app:app --port 8501
 
 → http://localhost:8501 — demo only, no auth, manual refresh.
 
+## Operator console
+
+The business UI above is the **business-persona** surface. The
+**operator** surface is the standalone console (`keelflow serve`):
+definition graphs, run DAGs with live status overlay, display-config
+rendered step content, entity state/history, and resume actions.
+
+```bash
+# one-time: seed operator-interesting scenarios on top of the base seed
+uv run python -m invoice_flow.seed_console
+
+# terminal: the console (same DB, same kernel as the worker)
+keelflow serve \
+  --registry invoice_flow.registry:build_registry \
+  --definitions-dir examples/invoice_flow/definitions \
+  --dsn "$KEELFLOW_DSN" \
+  --kernel chancy --prefix keelflow_kernel_inv_ \
+  --port 8420
+```
+
+→ http://localhost:8420 — no auth, localhost/ops-network only.
+The demo UI header links here as **console ↗**.
+
+What the seeds give you to operate on:
+
+| invoice | state when a worker is running | what to try in the console |
+|---|---|---|
+| `INV-2001` | `in_review` — human task parked | find it via Entities → see the review task waiting |
+| `INV-2002` | `posting` → machine steps finish, parks at `gl_check` | Runs → watch the DAG overlay light up step by step |
+| `INV-2003` | chaos ON → run **fails**, entity `posting_failed`, fix task spawns | the canonical loop below |
+
+**The canonical operator loop** (INV-2003):
+
+1. Runs → filter `status=failed` → open the run. The `ledger` node is
+   red; click it — the side panel shows the error and the entity link.
+2. Entities → `INV-2003` → state `posting_failed`, history shows
+   submit → approve → posting_failed; the fix task payload carries a
+   **run-link** back to the incident.
+3. Flip the chaos flag off in the business UI (invoice detail), then
+   **resume run** in the console — the DAG re-lights and the entity
+   ends `posted` after the GL check completes.
+
+Display config lives in `definitions/display/` — edit it and restart
+`serve` to see validation errors (they fail boot, machine-actionable)
+or rendering changes.
+
 ## The 60-second demo
 
 1. Create an invoice as `u1` → **submit** → `in_review`, a

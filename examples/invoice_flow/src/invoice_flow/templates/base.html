@@ -57,6 +57,8 @@
   <strong>keelflow · invoice_flow</strong>
   <a href="/?as={{ me }}">{{ t('nav.invoices') }}</a>
   <a href="/inbox?as={{ me }}">{{ t('nav.inbox') }}</a>
+  <a href="{{ console_url }}" target="_blank" rel="noreferrer"
+     title="operator console — runs, graphs, engine state">console ↗</a>
   <select aria-label="language"
           style="font:inherit;background:#1f2937;color:#fff;border:1px solid #374151;border-radius:4px"
           onchange="const q=new URLSearchParams(location.search);q.set('lang',this.value);location.search='?'+q.toString()">
