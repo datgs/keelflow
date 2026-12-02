@@ -728,6 +728,8 @@ class PostgresStorage(Storage):
         trigger_ctx: dict[str, Any] | None = None,
         protection_key: str | None = None,
         shell: bool = False,
+        definition_snapshot: dict[str, Any] | None = None,
+        definition_hash: str | None = None,
     ) -> None:
         # Shell runs (decision 0004) start 'dormant' with dormant_since
         # set: they exist and hold the protection key, but no step jobs
@@ -739,10 +741,12 @@ class PostgresStorage(Storage):
                 (id, workflow, status, inputs,
                  triggered_by_entity_type, triggered_by_entity_id,
                  trigger_config, trigger_ctx, callback_state,
-                 protection_key, dormant_since, activated_at)
+                 protection_key, dormant_since, activated_at,
+                 definition_snapshot, definition_hash)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                     CASE WHEN %s THEN now() END,
-                    CASE WHEN NOT %s THEN now() END)
+                    CASE WHEN NOT %s THEN now() END,
+                    %s, %s)
             """,
             (
                 run_id, workflow, status,
@@ -754,6 +758,9 @@ class PostgresStorage(Storage):
                 "pending" if triggered_by_entity_type else "none",
                 protection_key,
                 shell, shell,
+                json.dumps(definition_snapshot, default=json_default)
+                if definition_snapshot is not None else None,
+                definition_hash,
             ),
         )
 
@@ -768,6 +775,23 @@ class PostgresStorage(Storage):
             (run_id,),
         )
         return bool(cur.rowcount)
+
+    async def open_failure_task_exists(
+        self, uow: UnitOfWork, type_name: str, run_id: str
+    ) -> bool:
+        """Dedup check for failure_job spawn (plan decision 18): is
+        there already an open fix task of this type for this run?
+        Same-run terminalizations are serialized by the run-row lock,
+        so a plain SELECT is sufficient — no additional locking."""
+        cur = self._cur(uow)
+        await cur.execute(
+            "SELECT 1 FROM keelflow_jobs"
+            " WHERE type=%s AND payload->>'run_id'=%s"
+            "   AND status IN ('queued','waiting','claimed','running')"
+            " LIMIT 1",
+            (type_name, run_id),
+        )
+        return await cur.fetchone() is not None
 
     async def runs_dormant_batch(
         self, uow: UnitOfWork, *, limit: int = 50
@@ -901,18 +925,23 @@ class PostgresStorage(Storage):
         run_id: str,
         status: str,
         terminal_outcome: str,
+        failure_reason: str | None = None,
     ) -> None:
         await self._conn(uow).execute(
             "UPDATE keelflow_workflow_runs SET status=%s, terminal_outcome=%s,"
-            " updated_at=now() WHERE id=%s",
-            (status, terminal_outcome, run_id),
+            " failure_reason=%s, updated_at=now() WHERE id=%s",
+            (status, terminal_outcome, failure_reason, run_id),
         )
 
     async def run_reopen(self, uow: UnitOfWork, run_id: str) -> None:
+        # failure_reason is cleared here: a stale diagnostic must not
+        # survive the resume into a running or completed run (plan:
+        # definition-snapshot decision 1). A re-failure writes a fresh
+        # reason in its own terminalizing transaction.
         await self._conn(uow).execute(
             "UPDATE keelflow_workflow_runs SET status='running',"
             " terminal_outcome=NULL, callback_state='pending',"
-            " updated_at=now() WHERE id=%s",
+            " failure_reason=NULL, updated_at=now() WHERE id=%s",
             (run_id,),
         )
 

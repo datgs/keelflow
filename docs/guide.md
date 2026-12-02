@@ -320,6 +320,32 @@ await wf.resume_step(conn, ref.id, "ledger", ctx)  # re-enqueue one step
 business-rejected) step to `queued`, keeps successful siblings `done`,
 and re-executes — same run id, no duplicate success effects.
 
+### Definition drift — what happens and how to recover
+
+Every run stores a snapshot of its definition document plus a canonical
+hash at start. On every advance the live registry definition is
+re-hashed; **any edit to the authored document** — guard text, input
+wiring, `needs` edges, step set, step type — terminalizes the run
+`failed` with a durable `failure_reason` instead of silently executing
+hybrid old/new logic. Deleting the definition from the registry
+terminalizes in-flight runs the same way. Handler code and retry
+config are runtime bindings and do NOT trigger this.
+
+Recovery is **revert-then-resume**:
+
+1. Restore/re-register the original definition (this is why version
+   discipline matters — keep old definitions registered under their
+   original names).
+2. `await wf.resume_run(conn, run_id, ctx)` — the advance re-checks
+   the hash, sees the match, and continues. Completed steps are never
+   re-enqueued. `failure_reason` is cleared on reopen.
+
+`wf.get_run` / `monitoring.get_run` tell you which structure a run is
+rendered from: `structure_source` is `"as-run"` (the snapshot — the
+truth for that run), `"current-fallback"` (legacy pre-snapshot run —
+not necessarily what it started with), or `"unavailable"` (definition
+gone and no snapshot).
+
 ### Human steps in a DAG
 
 A step whose type starts with `human.` parks the run (`waiting`) until a

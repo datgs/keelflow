@@ -7,6 +7,29 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Definition snapshots + semantic drift detection: every workflow run
+  now stores the as-loaded definition document (data projection,
+  `format_version` envelope) plus a canonical sha256 hash at start, on
+  every run-creation path (direct `start()`, SM `triggers_workflow`,
+  protection-key shells). On every advance the live registry definition
+  is re-hashed; any edit to the authored document — guard text, input
+  wiring, needs edges, step set, grace seconds — terminalizes the run
+  `failed` with a durable `failure_reason` on the run record instead of
+  silently executing hybrid old/new logic. A definition deleted from
+  the registry terminalizes in-flight runs the same way rather than
+  redelivering forever. Recovery is revert-then-resume: re-register the
+  original definition, then `resume_run` — completed steps are never
+  re-enqueued and `failure_reason` clears on reopen.
+  `MonitoringService.get_run` / `WorkflowService.get_run` now serve
+  structure from the snapshot with explicit `structure_source`
+  (`as-run` / `current-fallback` / `unavailable`) and expose
+  `failure_reason`. Failure-task payloads carry `run_id` (declare it in
+  your schema — undeclared extras are stripped) and are deduplicated
+  per (type, run). Protection-key jobs whose workflow definition is
+  deleted defer loudly instead of validating against a stale structure.
+  Migration 0015 is additive; downgrade is destructive to snapshot
+  data. Plan: `docs/plans/completed/definition-snapshot.md`.
+
 - Kernel port (`keelflow.engine.kernel`): engine dispatch now goes
   through a backend-neutral `Kernel` protocol (`KernelJobSpec`,
   `dispatch_spec`, `as_kernel`). `ChancyKernel` adapts the existing

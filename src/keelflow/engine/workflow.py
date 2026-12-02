@@ -38,6 +38,11 @@ from ..sdk import (
 )
 from ..sdk.uow import nested_scope
 from .context import ctx_from_dict, ctx_to_dict
+from .defn_snapshot import (
+    definition_hash,
+    resolve_structure,
+    snapshot_definition,
+)
 
 log = logging.getLogger("keelflow.workflow")
 
@@ -64,7 +69,9 @@ class WorkflowService:
         run_id = uuid.uuid4()
         await storage.run_insert(
             uow, str(run_id), name, inputs,
-            protection_key=protection_key, shell=shell)
+            protection_key=protection_key, shell=shell,
+            definition_snapshot=snapshot_definition(defn),
+            definition_hash=definition_hash(defn))
         await storage.step_runs_insert(
             uow, str(run_id),
             [(s.id, s.type) for s in defn.steps])
@@ -105,8 +112,15 @@ class WorkflowService:
         if row is None:
             return None
         rows = await storage.steps_get(uow, run_id)
-        defn = self._registry.workflow(row["workflow"])
-        needs_by_id = {s.id: list(s.needs) for s in defn.steps}
+        # Structure sourcing (decision 13): the snapshot is the as-run
+        # authority; the live registry is only a legacy fallback for
+        # runs started before snapshots existed. Consumers never merge
+        # step_runs with the current registry themselves.
+        structure, structure_source = resolve_structure(
+            row, self._registry)
+        needs_by_id = {
+            s["id"]: list(s["needs"]) for s in structure.get("steps", [])
+        } if structure else {}
         steps = [
             {
                 "step_id": r["step_id"], "type": r["type"],
@@ -122,8 +136,11 @@ class WorkflowService:
             "workflow": row["workflow"],
             "status": row["status"],
             "terminal_outcome": row["terminal_outcome"],
+            "failure_reason": row.get("failure_reason"),
             "inputs": row["inputs"],
             "steps": steps,
+            "structure_source": structure_source,
+            "definition_snapshot": row.get("definition_snapshot"),
         }
 
     async def resume_step(
@@ -176,16 +193,20 @@ class WorkflowService:
                     f"run {run_id} outcome is {outcome or run['status']!r},"
                     " not resumable"
                 )
-            # resume the offending step: rejected human step or failed step
+            # resume the offending step: rejected human step or failed
+            # step. Empty targets no longer raise: `failed` with zero
+            # resumable steps can only be a drift failure (every other
+            # failure path marks its step), and revert-then-resume is
+            # the drift recovery path — the reset loop is simply a
+            # no-op and the advance re-checks the hash (decision 12).
             targets = await storage.steps_resumable(nuow, run_id)
-            if not targets:
-                raise ValueError(f"run {run_id}: no resumable step")
-            for t in targets:
-                await storage.step_reset(nuow, str(t["id"]))
-            await storage.run_reopen(nuow, run_id)
-            await advance_run(nuow, storage, uuid.UUID(str(run_id)),
-                              self._registry, self._jobs.kernel, ctx)
-            # entity back to posting/in-progress state via SM (internal)
+            # Entity back-transition FIRST (decision 17): the reopen
+            # resets callback_state to pending, so any terminalization
+            # inside advance fires the trigger callback — it must find
+            # the entity back in its in-progress state, not still in
+            # the failure state (failure→failure transitions do not
+            # exist, so a callback fired too early rolls the whole
+            # resume back).
             et = run["triggered_by_entity_type"]
             ei = run["triggered_by_entity_id"]
             if et and ei:
@@ -196,6 +217,11 @@ class WorkflowService:
                     await sm_svc._internal_transition(
                         nuow, storage, EntityRef(type=et, id=ei),
                         back_action, ctx)
+            for t in targets:
+                await storage.step_reset(nuow, str(t["id"]))
+            await storage.run_reopen(nuow, run_id)
+            await advance_run(nuow, storage, uuid.UUID(str(run_id)),
+                              self._registry, self._jobs.kernel, ctx)
 
 
     def _sm_service(self):
@@ -249,16 +275,45 @@ async def advance_run(
     run_row = await storage.run_get(uow, run_id, for_update=True)
     if run_row is None or run_row["status"] != JobStatus.RUNNING.value:
         return
-    defn = registry.workflow(run_row["workflow"])
     step_runs = await storage.steps_get(uow, run_id)
 
-    # Definition drift: the workflow def was edited without a version
-    # bump while this run was in flight (Temporal's classic versioning
-    # trap). Fail loudly instead of leaving the run stuck 'running'
-    # forever (removed step) or silently short-circuiting (added step).
-    defn_ids = {s.id for s in defn.steps}
-    if {s["step_id"] for s in step_runs} != defn_ids:
-        await _finish_run(uow, storage, run_id, registry, "failed", step_runs)
+    # Definition drift (semantic): the definition document is hashed
+    # at start(); any edit — guard, input, needs, step set — changes
+    # the hash. Fail loudly instead of silently executing hybrid logic
+    # (Temporal's classic versioning trap). Runs pre-dating snapshots
+    # (NULL hash) fall back to the legacy step-set comparison.
+    stored_hash = run_row.get("definition_hash")
+    try:
+        defn = registry.workflow(run_row["workflow"])
+    except KeyError:
+        # A deleted definition is the extreme form of drift. Without
+        # this terminalization the KeyError propagates out of the
+        # finish transaction and redelivery replays it forever — the
+        # run stuck 'running' permanently (pre-existing bug, fixed
+        # here per plan decision 6).
+        await _finish_run(
+            uow, storage, run_id, registry, "failed", step_runs,
+            failure_reason=(
+                f"definition {run_row['workflow']!r} no longer registered"
+                f" — run cannot advance against a deleted definition"))
+        return
+    if stored_hash is not None:
+        if definition_hash(defn) != stored_hash:
+            await _finish_run(
+                uow, storage, run_id, registry, "failed", step_runs,
+                failure_reason=(
+                    f"definition {run_row['workflow']!r} drifted: the"
+                    f" definition document changed while this run was in"
+                    f" flight — revert the definition and resume the run"
+                    f" to continue"))
+            return
+    elif {s["step_id"] for s in step_runs} != {s.id for s in defn.steps}:
+        await _finish_run(
+            uow, storage, run_id, registry, "failed", step_runs,
+            failure_reason=(
+                f"definition {run_row['workflow']!r} drifted: step set"
+                f" diverged (legacy comparison — run predates semantic"
+                f" drift detection)"))
         return
 
     # terminal state check — 'cancelled' steps can't satisfy their
@@ -406,7 +461,7 @@ def _terminal_outcome(step_runs: list[dict]) -> str:
 
 async def _finish_run(
     uow, storage: Storage, run_id, registry: Registry, outcome: str,
-    step_runs,
+    step_runs, *, failure_reason: str | None = None,
 ) -> None:
     """Terminalize the run and fire the workflow trigger callback.
 
@@ -415,6 +470,10 @@ async def _finish_run(
     Callback failure propagates → the terminal update rolls back → kernel
     or caller retry replays it (idempotent because callback_state stays
     'pending').
+
+    `failure_reason` is the durable diagnostic for failures that mark no
+    step (drift, deleted definition) — it lives on the run record so
+    operators never need log scraping to learn why the run died.
     """
     status = {
         "succeeded": JobStatus.DONE.value,
@@ -422,7 +481,10 @@ async def _finish_run(
         "cancelled": JobStatus.CANCELLED.value,
         "stalled": JobStatus.STALLED.value,
     }.get(outcome, JobStatus.FAILED.value)
-    await storage.run_finish(uow, run_id, status, outcome)
+    if failure_reason is not None:
+        log.error("run %s terminalizing as %s: %s",
+                  run_id, outcome, failure_reason)
+    await storage.run_finish(uow, run_id, status, outcome, failure_reason)
     await _run_trigger_callback(uow, storage, run_id, registry, outcome)
 
 
@@ -465,14 +527,30 @@ async def _run_trigger_callback(
         # optional failure-side human task
         if outcome == "failed" and config.get("failure_job"):
             await _spawn_failure_task(uow, storage, registry,
-                                      config["failure_job"], entity, ctx)
+                                      config["failure_job"], entity, ctx,
+                                      run_id)
     await storage.run_mark_callback_done(uow, run_id)
 
 
 async def _spawn_failure_task(
-    uow, storage: Storage, registry, type_name, entity, ctx
+    uow, storage: Storage, registry, type_name, entity, ctx, run_id
 ) -> None:
-    """Create the configured human fix-up task on run failure."""
+    """Create the configured human fix-up task on run failure.
+
+    Deduplicated per (type, run) — the incident IS the run (decision
+    18). Re-failures after resume re-fire the callback, but a run never
+    spams duplicate fix tasks for the same incident; distinct runs are
+    distinct incidents and stay visible. The payload carries `run_id`:
+    required for the dedup check, and the human needs the durable link
+    back to the run they must resume. Failure-task job types must
+    declare these payload fields in their input schema — Pydantic's
+    default silently strips undeclared extras.
+    """
+    if await storage.open_failure_task_exists(uow, type_name, str(run_id)):
+        log.info(
+            "failure task %s for run %s already open — not duplicating",
+            type_name, run_id)
+        return
     spec = registry.job_type(type_name)
     job_id = uuid.uuid4()
     child_ctx = JobContext(
@@ -484,7 +562,8 @@ async def _spawn_failure_task(
     now = datetime.now(UTC)
     await storage.job_insert(uow, JobInsert(
         id=str(job_id), type=type_name,
-        payload={"entity_type": entity.type, "entity_id": entity.id},
+        payload={"entity_type": entity.type, "entity_id": entity.id,
+                 "run_id": str(run_id)},
         context=ctx_to_dict(child_ctx),
         status=(JobStatus.WAITING.value
                 if type_name.startswith("human.")

@@ -91,6 +91,19 @@ CREATE INDEX IF NOT EXISTS ix_runs_dormant
     ON keelflow_workflow_runs (dormant_since)
     WHERE status = 'dormant';
 
+-- Definition snapshot + semantic drift hash: every run carries the
+-- definition document it was started with (as-loaded data projection,
+-- format_version envelope) and its canonical hash. failure_reason is
+-- the durable diagnostic for terminal failures that mark no step
+-- (definition drift, missing definition). All nullable — pre-existing
+-- runs simply have no snapshot.
+ALTER TABLE keelflow_workflow_runs
+    ADD COLUMN IF NOT EXISTS definition_snapshot JSONB;
+ALTER TABLE keelflow_workflow_runs
+    ADD COLUMN IF NOT EXISTS definition_hash TEXT;
+ALTER TABLE keelflow_workflow_runs
+    ADD COLUMN IF NOT EXISTS failure_reason TEXT;
+
 
 CREATE TABLE IF NOT EXISTS keelflow_step_runs (
     id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),

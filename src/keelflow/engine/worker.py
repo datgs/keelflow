@@ -768,7 +768,24 @@ async def _validate_protection_key(
         protection_key = run.get("protection_key")
         if not protection_key:
             return False
-        defn = registry.workflow(run["workflow"])
+        try:
+            defn = registry.workflow(run["workflow"])
+        except KeyError:
+            # Decision 0004 drift exception (plan: definition-snapshot
+            # decision 8): a deleted definition is loud, but the worker
+            # must not run the handler on a stale structure nor settle
+            # anything terminal — defer with a screaming reason so the
+            # operator restores the definition.
+            jlog.error(
+                "protection-key job %s: workflow definition %r is no"
+                " longer registered — deferring (restore the definition"
+                " or cancel the run; never validating against a deleted"
+                " definition)", job_id, run["workflow"])
+            await _defer_validation(
+                uow, storage, job_id, type_name, spec, step_run_id, jlog,
+                execution_token=execution_token,
+                reason=f"definition {run['workflow']!r} no longer registered")
+            return True
         hook = getattr(defn, "validation_hook", None) or hook
         grace = (getattr(defn, "validation_grace_seconds", None)
                  if getattr(defn, "validation_grace_seconds", None) is not None

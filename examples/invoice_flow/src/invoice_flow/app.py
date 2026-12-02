@@ -341,16 +341,23 @@ async def decide(request: Request, tid: str, decision: str,
                 await app.state.human.complete(
                     c, tid, actor_for(request),
                     {"decision": decision, "note": note}, roles=roles)
-                await cur.execute(
-                    "SELECT id FROM keelflow_workflow_runs"
-                    " WHERE triggered_by_entity_type='invoice'"
-                    " AND triggered_by_entity_id=%s AND terminal_outcome='failed'"
-                    " ORDER BY created_at DESC LIMIT 1",
-                    (payload["entity_id"],))
-                run = await cur.fetchone()
-                if run:
-                    await app.state.wf.resume_run(
-                        c, str(run["id"]), ctx_for(request))
+                # failure payloads carry run_id since the
+                # definition-snapshot work — the durable link back to
+                # the incident. Fall back to the entity lookup only
+                # for rows spawned before that landed.
+                run_id = payload.get("run_id")
+                if not run_id:
+                    await cur.execute(
+                        "SELECT id FROM keelflow_workflow_runs"
+                        " WHERE triggered_by_entity_type='invoice'"
+                        " AND triggered_by_entity_id=%s"
+                        " AND terminal_outcome='failed'"
+                        " ORDER BY created_at DESC LIMIT 1",
+                        (payload["entity_id"],))
+                    row_ = await cur.fetchone()
+                    run_id = str(row_["id"]) if row_ else None
+                if run_id:
+                    await app.state.wf.resume_run(c, run_id, ctx_for(request))
         elif row["type"].startswith("human."):
             await app.state.human.complete(
                 c, tid, actor_for(request),

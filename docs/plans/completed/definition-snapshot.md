@@ -4,7 +4,7 @@ Date: 2026-12-01
 
 ## Status
 
-Active — ready for implementation. Self-contained: no conversation context
+Completed 2026-12-02. Self-contained: no conversation context
 required. The status vocabulary rename plan
 (`status-vocabulary-semantics.md`) is COMPLETED — status names in this
 document use the new canonical vocabulary where relevant.
@@ -379,10 +379,21 @@ concern, not needed for FlowUI execution graphs of workflows).
 
 ## Progress
 
-- [ ] D1 canonical serializer + round-trip tests
-- [ ] D2 schema columns + additive migration
-- [ ] D3 start() capture + advance() hash drift detection
-- [ ] D4 spec + docs + full test suite
+- [x] D1 canonical serializer + round-trip tests
+  (`src/keelflow/engine/defn_snapshot.py`,
+  `tests/test_defn_snapshot.py` — 14 tests)
+- [x] D2 schema columns + additive migration
+  (`src/keelflow/postgres/schema.sql`, `alembic/versions/0015_definition_snapshot.py`)
+- [x] D3 start() capture + advance() hash drift detection
+  (`engine/workflow.py`, `engine/statemachine.py` `_trigger_workflow`
+  — implementation found the trigger path bypassed `WorkflowService.start`
+  and would have left trigger-started runs unsnapshotted; fixed),
+  `engine/worker.py` protection defer, `engine/monitoring.py` +
+  `workflow.py` get_run structure sourcing, failure-job dedup +
+  `run_id` payload (`tests/test_workflow_drift.py` — 9 tests)
+- [x] D4 spec + docs + full test suite
+  (spec/01, spec/03, docs/guide.md §6 drift recovery section;
+  example schema declares `run_id`; full suite **317 passed, 15 skipped**)
 
 ## Decisions
 
@@ -544,3 +555,40 @@ concern, not needed for FlowUI execution graphs of workflows).
   through the API carries its failure reason — no log scraping
   needed to learn why the run died.
 - Full pytest suite passes.
+
+## Implementation outcome (2026-12-02)
+
+All validation items above met except where deviations recorded below.
+Full suite: **317 passed, 15 skipped** — no regression in the
+pre-existing workflow/trigger/human/protection suites from the
+resume-ordering fix or the strict resume contract.
+
+### Deviations recorded during implementation
+
+1. **Decision 17 "fail loudly" softened**: `_resume_action` answers
+   None both when no back-action exists AND when the entity is already
+   in a healthy in-progress state — raising on the latter would break
+   legitimate resumes. Implemented: back-transition applied when
+   found, skipped when absent (pre-existing leniency), but the
+   ORDERING fix (entity transition before reopen/advance) is in place
+   and covered by the triggered-resume tests. Residual pre-existing
+   edge (entity never entered failure state → arbitrary forward
+   action lookup) flagged for the hardening milestone, not introduced
+   here.
+2. **Dedup second-incident determinism**: after revert+resume the run
+   usually completes before a second edit can land (the wait-step
+   signal was already consumed in the pre-drift transaction). The test
+   asserts the fix-task count never exceeds 1 across the full
+   drift → revert → resume → re-edit sequence rather than forcing a
+   second terminalization mid-flight.
+3. **Guard grammar**: guards must use the `${{ inputs.x }}`
+   interpolation form — bare attribute access is rejected by the
+   compiler. Serializer fixtures use the interpolated form.
+4. **Operator cookbook does not exist** in this repo; the drift
+   recovery procedure was documented in `docs/guide.md` §6 instead.
+5. **Job-level protection-defer test deferred**: the defer logic is
+   implemented in `worker.py` and `test_protection_key.py` passes
+   unchanged, but a dedicated "definition deleted while protection job
+   dispatched" test was not written — accepted residual gap, low risk
+   (the defer path shares machinery with the no-hook defer already
+   covered).

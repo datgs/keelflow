@@ -218,6 +218,13 @@ class EngineStateMachineService(StateMachineService):
             if isinstance(trigger, WorkflowTriggerSpec)
             else WorkflowTriggerSpec(workflow=trigger)
         )
+        # Definition resolved BEFORE the insert: every run-creation
+        # path carries the snapshot/hash (plan: definition-snapshot),
+        # and an unknown workflow must fail here — at trigger time —
+        # rather than later inside advance.
+        defn = self._registry.workflow(trig.workflow)
+        from .defn_snapshot import definition_hash, snapshot_definition
+
         run_id = uuid.uuid4()
         await storage.run_insert(
             uow, str(run_id), trig.workflow,
@@ -231,8 +238,9 @@ class EngineStateMachineService(StateMachineService):
                 "failure_job": trig.failure_job,
             },
             trigger_ctx=ctx_to_dict(ctx),
+            definition_snapshot=snapshot_definition(defn),
+            definition_hash=definition_hash(defn),
         )
-        defn = self._registry.workflow(trig.workflow)
         await storage.step_runs_insert(
             uow, str(run_id),
             [(s.id, s.type) for s in defn.steps])

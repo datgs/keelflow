@@ -65,11 +65,26 @@ downstream steps never dispatch, revival is manual, and like
 
 ## Advance safety rules
 
-- **Definition drift**: `step_runs` are snapshotted at `start()` while
-  the definition is re-read from the registry on every advance. If the
-  step sets diverge (the def was edited without a version bump while
-  the run was in flight) `advance_run` MUST terminalize the run
-  `failed` — never silently drop or add steps.
+- **Definition drift**: every run stores its definition document
+  snapshot plus a canonical semantic hash at `start()` (on EVERY
+  run-creation path: direct `start()`, SM `triggers_workflow`,
+  protection-key shells). On every advance the live registry definition
+  is re-hashed; ANY divergence in the authored document — guard text,
+  input wiring, needs edges, step set/type, grace seconds — MUST
+  terminalize the run `failed` in that transaction with a durable
+  `failure_reason` on the run record. A run must never silently
+  execute hybrid old/new logic. A definition missing from the registry
+  is the extreme form of drift and terminalizes the same way rather
+  than propagating into endless redelivery. Recovery is
+  revert-then-resume: restore the original definition, then
+  `resume_run` — completed steps are never re-enqueued, and the resume
+  accepts a `failed` run with zero resumable steps (a state only drift
+  produces). Runs started before snapshots existed (NULL hash) fall
+  back to the legacy step-set comparison. Handler code, retry config,
+  and validation-hook behavior are runtime bindings and do NOT
+  drift-fail. The snapshot is the operator-facing structure authority:
+  `MonitoringService.get_run` derives step structure from it
+  (`structure_source` ∈ `as-run` / `current-fallback` / `unavailable`).
 - **Poisoned steps**: guard evaluation and enqueue inside a finish TX
   run under their own savepoint; an exception marks that step `failed`
   (which fails the run) instead of rolling the advance back into an

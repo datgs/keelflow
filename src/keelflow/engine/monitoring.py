@@ -43,11 +43,26 @@ class MonitoringService:
         return await self._store().ops_stale_progress(uow)
 
     async def get_run(self, uow, run_id: str) -> dict[str, Any] | None:
+        """Operator-facing run detail (plan decision 13 — this service
+        owns the contract).
+
+        Step structure comes from the run's definition snapshot when
+        present, the live registry only as a legacy fallback. The
+        response always carries `structure_source` so consumers can
+        render the "not as-run" warning honestly instead of guessing.
+        """
         storage = self._store()
         run = await storage.run_get(uow, run_id)
         if not run:
             return None
         run["steps"] = await storage.steps_get(uow, run_id)
+        from .defn_snapshot import resolve_structure
+
+        # resolve_structure tolerates registry=None: a snapshotted run
+        # still serves as-run structure; only the legacy fallback is
+        # unavailable without a registry.
+        _data, source = resolve_structure(run, self._registry)
+        run["structure_source"] = source
         return run
 
     async def list_runs(self, uow, *, limit: int = 50) -> list[dict[str, Any]]:

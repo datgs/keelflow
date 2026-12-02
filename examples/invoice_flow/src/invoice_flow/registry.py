@@ -58,6 +58,10 @@ class ReviewPayload(BaseModel):
     entity_id: str = ""
     sm_actions: dict[str, str] = Field(default_factory=dict)
     journal_ref: str | None = None
+    # failure payloads carry the incident run id (definition-snapshot
+    # work, spec/03) — declaring it here is REQUIRED: undeclared
+    # extras are silently stripped at payload validation time.
+    run_id: str | None = None
 
 
 class PostLedgerH(JobHandler):
