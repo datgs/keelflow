@@ -136,3 +136,47 @@ async def api_entity_detail(
         return error_body(
             "not-found", f"entity {entity_type}:{entity_id} not found"), 404
     return to_jsonable(d), 200
+
+
+# ── actions (POST) ───────────────────────────────────────────────
+#
+# No-auth console posture: the actor is whoever the deployment says the
+# console operator is (CLI --actor), not a logged-in user. Actions go
+# through the same engine services as any other caller — the console
+# has no privileged backdoor.
+
+
+async def api_resume_run(contract, uow, params, run_id: str, ctx) -> tuple[Any, int]:
+    try:
+        await contract.resume_run(uow, run_id, ctx)
+    except KeyError as exc:
+        return error_body("not-found", str(exc)), 404
+    except ValueError as exc:
+        return error_body("not-resumable", str(exc)), 409
+    return {"ok": True, "run_id": run_id}, 200
+
+
+async def api_resume_step(contract, uow, params, run_id: str, step_id: str, ctx) -> tuple[Any, int]:
+    try:
+        await contract.resume_step(uow, run_id, step_id, ctx)
+    except KeyError as exc:
+        return error_body("not-found", str(exc)), 404
+    except ValueError as exc:
+        return error_body("not-resumable", str(exc)), 409
+    return {"ok": True, "run_id": run_id, "step_id": step_id}, 200
+
+
+async def api_entity_history(
+    contract, uow, params, entity_type: str, entity_id: str
+) -> tuple[Any, int]:
+    raw_after = params.get("after", [None])[0]
+    after_id = None
+    if raw_after:
+        try:
+            after_id = int(raw_after)
+        except ValueError:
+            raise ApiError("bad-param", "after must be an integer audit id")
+    page = await contract.entity_history_page(
+        uow, entity_type, entity_id,
+        limit=_int(params, "limit", 50, hi=200), after_id=after_id)
+    return page, 200

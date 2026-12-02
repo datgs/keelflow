@@ -89,6 +89,23 @@ export interface EntityHit {
   updated_at: string | null;
 }
 
+export interface AuditItem {
+  id: number;
+  occurred_at: string | null;
+  action: string;
+  actor: unknown;
+  changes: unknown;
+  correlation_id: string | null;
+}
+
+export interface EntityRunLink {
+  id: string;
+  workflow: string;
+  status: string;
+  terminal_outcome: string | null;
+  created_at: string | null;
+}
+
 export interface EntityDetail {
   entity_type: string;
   entity_id: string;
@@ -97,6 +114,9 @@ export interface EntityDetail {
   graph: GraphModel | null;
   allowed_actions: string[];
   metadata_series: SeriesEntry[];
+  history: AuditItem[];
+  history_cursor: number | null;
+  runs: EntityRunLink[];
 }
 
 export interface Page<T> {

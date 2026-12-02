@@ -138,21 +138,32 @@ def cmd_admin(args) -> None:
 def cmd_serve_ui(args) -> None:
     """Operator console: JSON API + static React build over the
     UI-independent contract. Definitions come from --registry;
-    display configs load from --definitions-dir when given."""
+    display configs load from --definitions-dir when given. Resume
+    actions require the kernel (they re-enqueue work) — same backend
+    selection as the worker."""
     from .contract.service import UiContractService
+    from .engine.enqueue import JobService
     from .postgres.storage import PostgresStorage
     from .ui.app import serve
 
     registry = _load_registry(args.registry)
     dsn = _dsn(args)
+    kernel = _kernel(args, dsn)
     display_configs: dict = {}
     if args.definitions_dir:
         from .compiler.display_schema import load_display_dir
         display_configs = load_display_dir(args.definitions_dir, registry)
     storage = PostgresStorage(dsn)
-    contract = UiContractService(registry, storage,
+    jobs = JobService(registry, kernel, storage)
+    contract = UiContractService(registry, storage, jobs=jobs,
                                  display_configs=display_configs)
-    serve(contract, storage, host=args.host, port=args.port)
+
+    async def _migrate():
+        await kernel.migrate()
+
+    asyncio.run(_migrate())
+    serve(contract, storage, host=args.host, port=args.port,
+          actor_id=args.actor)
 
 
 def cmd_mcp(args) -> None:
@@ -292,6 +303,10 @@ def main(argv: list[str] | None = None) -> None:
                     help="directory containing workflows/ state_machines/ "
                          "display/ — loads display configs for content "
                          "rendering (validated at startup)")
+    ui.add_argument("--actor", default="console-operator",
+                    help="actor id recorded in audit trails for actions "
+                         "taken through this console (no-auth posture: a "
+                         "deployment statement, not a login)")
     ui.set_defaults(fn=cmd_serve_ui)
 
     i = sub.add_parser("init-db", help="fresh schema on an empty "

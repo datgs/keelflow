@@ -132,3 +132,7 @@ class EntityDetail:
     graph: GraphModel | None      # SM structure, current state highlighted
     allowed_actions: tuple[str, ...]
     metadata_series: tuple[SeriesEntry, ...]
+    # bounded operational context — audit pages fetch further via API
+    history: tuple[dict[str, Any], ...] = ()
+    history_cursor: Any | None = None
+    runs: tuple[dict[str, Any], ...] = ()

@@ -35,13 +35,38 @@ class UiContractService:
         storage: Storage,
         monitoring=None,
         display_configs: dict[str, dict[str, Any]] | None = None,
+        jobs=None,
     ) -> None:
         self._registry = registry
         self._storage = storage
         self._monitoring = monitoring
+        self._jobs = jobs
         # subject name → parsed display config (spec/09); validated at
         # load time by the compiler, consumed here read-only.
         self._display = display_configs or {}
+
+    # ── actions ──────────────────────────────────────────────────
+
+    async def resume_run(self, uow, run_id: str, ctx) -> None:
+        """Operator action: resume a failed/rejected run. The contract
+        layer routes writes through the same engine services as every
+        other caller — no private paths, no raw SQL here."""
+        if self._jobs is None:
+            raise RuntimeError(
+                "resume requires UiContractService(jobs=JobService(...))")
+        from ..engine.workflow import WorkflowService
+
+        await WorkflowService(self._registry, self._jobs).resume_run(
+            uow, run_id, ctx)
+
+    async def resume_step(self, uow, run_id: str, step_id: str, ctx) -> None:
+        if self._jobs is None:
+            raise RuntimeError(
+                "resume requires UiContractService(jobs=JobService(...))")
+        from ..engine.workflow import WorkflowService
+
+        await WorkflowService(self._registry, self._jobs).resume_step(
+            uow, run_id, step_id, ctx)
 
     # ── definitions ──────────────────────────────────────────────
 
@@ -226,6 +251,10 @@ class UiContractService:
                 t.action for t in sm_defn.transitions if t.from_state == state
             })
         cfg = self._display.get(entity_type)
+        hist_page = await self._storage.audit_trace_page(
+            uow, entity_type, entity_id, limit=50)
+        runs = await self._storage.ops_runs_for_entity(
+            uow, entity_type, entity_id)
         return EntityDetail(
             entity_type=entity_type, entity_id=entity_id,
             state=state,
@@ -234,4 +263,37 @@ class UiContractService:
             allowed_actions=tuple(allowed),
             metadata_series=merge_series(
                 {}, resolve_section_config(cfg, "metadata")),
+            history=tuple({
+                "id": h["id"],
+                "occurred_at": _iso(h.get("occurred_at")),
+                "action": h["action"],
+                "actor": h.get("actor"),
+                "changes": h.get("changes"),
+                "correlation_id": h.get("correlation_id"),
+            } for h in hist_page["items"]),
+            history_cursor=hist_page["next_cursor"],
+            runs=tuple({
+                "id": str(r["id"]), "workflow": r["workflow"],
+                "status": r["status"],
+                "terminal_outcome": r.get("terminal_outcome"),
+                "created_at": _iso(r.get("created_at")),
+            } for r in runs),
         )
+
+    async def entity_history_page(
+        self, uow, entity_type: str, entity_id: str, *,
+        limit: int = 50, after_id: int | None = None,
+    ) -> dict[str, Any]:
+        page = await self._storage.audit_trace_page(
+            uow, entity_type, entity_id, limit=limit, after_id=after_id)
+        return {
+            "items": [{
+                "id": h["id"],
+                "occurred_at": _iso(h.get("occurred_at")),
+                "action": h["action"],
+                "actor": h.get("actor"),
+                "changes": h.get("changes"),
+                "correlation_id": h.get("correlation_id"),
+            } for h in page["items"]],
+            "next_cursor": page["next_cursor"],
+        }

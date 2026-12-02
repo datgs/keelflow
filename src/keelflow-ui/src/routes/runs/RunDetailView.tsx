@@ -1,7 +1,15 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../../api/client";
+
+async function postResume(path: string): Promise<void> {
+  const res = await fetch(path, { method: "POST" });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+  }
+}
 import { SeriesView } from "../../components/display/SeriesView";
 import { GraphView } from "../../components/graph/GraphView";
 
@@ -11,11 +19,23 @@ import { GraphView } from "../../components/graph/GraphView";
 export function RunDetailView() {
   const { runId } = useParams<{ runId: string }>();
   const [selected, setSelected] = useState<string | null>(null);
+  const queryClient = useQueryClient();
   const { data, error } = useQuery({
     queryKey: ["run", runId],
     queryFn: () => api.run(runId!),
     enabled: !!runId,
     refetchInterval: 5000, // poll — push updates are a documented non-goal
+  });
+  const invalidate = () =>
+    queryClient.invalidateQueries({ queryKey: ["run", runId] });
+  const resumeRun = useMutation({
+    mutationFn: () => postResume(`/api/runs/${runId}/resume`),
+    onSuccess: invalidate,
+  });
+  const resumeStep = useMutation({
+    mutationFn: (stepId: string) =>
+      postResume(`/api/runs/${runId}/steps/${encodeURIComponent(stepId)}/resume`),
+    onSuccess: invalidate,
   });
   if (error) {
     return (
@@ -48,6 +68,20 @@ export function RunDetailView() {
           </span>
         )}
         <Link to="/runs" className="text-xs text-blue-600 underline">← runs</Link>
+        {(data.status === "failed" || data.terminal_outcome === "rejected") && (
+          <button
+            onClick={() => resumeRun.mutate()}
+            disabled={resumeRun.isPending}
+            className="rounded-md bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+          >
+            {resumeRun.isPending ? "resuming…" : "resume run"}
+          </button>
+        )}
+        {(resumeRun.error || resumeStep.error) && (
+          <span className="text-xs text-red-600">
+            {((resumeRun.error ?? resumeStep.error) as Error).message}
+          </span>
+        )}
       </div>
 
       {data.failure_reason && (
@@ -82,6 +116,15 @@ export function RunDetailView() {
                   {step.type} · {step.status} · attempts {step.attempts}
                   {step.needs.length > 0 && <> · needs {step.needs.join(", ")}</>}
                 </p>
+                {step.status === "failed" && (
+                  <button
+                    onClick={() => resumeStep.mutate(step.step_id)}
+                    disabled={resumeStep.isPending}
+                    className="mt-2 rounded-md bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    {resumeStep.isPending ? "resuming…" : "resume step"}
+                  </button>
+                )}
               </div>
               <section>
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">

@@ -7,6 +7,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Operator console (`keelflow serve`): contract-first monitoring and
+  intervention surface. A UI-independent contract layer
+  (`keelflow.contract`) exposes definitions, normalized graph models,
+  filtered/keyset-paginated runs, run detail with as-run structure
+  sourcing and status overlay, entity lookup/detail with paginated
+  audit history, and resume actions — served as a JSON API plus a
+  static React reference client (`src/keelflow-ui`, Vite/React/Tailwind/
+  XYFlow+dagre read-only diagrams). Detail content renders through
+  server-merged metadata series (spec/08) driven by closed-schema YAML
+  display config (spec/09) validated at startup. No-auth localhost
+  posture documented in docs/ui.md. Decision: 0005.
+
 - Definition snapshots + semantic drift detection: every workflow run
   now stores the as-loaded definition document (data projection,
   `format_version` envelope) plus a canonical sha256 hash at start, on

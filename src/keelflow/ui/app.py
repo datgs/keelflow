@@ -51,9 +51,18 @@ def make_server(
     storage,
     host: str = "127.0.0.1",
     port: int = 8420,
+    actor_id: str = "console-operator",
 ) -> ThreadingHTTPServer:
     loop = asyncio.new_event_loop()
     loop_thread = threading.Thread(target=loop.run_forever, daemon=True)
+
+    from ..sdk import Actor, JobContext
+
+    def op_ctx() -> JobContext:
+        # the console's operator identity — no-auth posture means this
+        # is a deployment-level statement, not a login. Audit trails
+        # record it faithfully as an operator action.
+        return JobContext(actor=Actor.user(actor_id))
 
     async def _with_uow(fn, *args):
         session = await storage.connect()
@@ -111,6 +120,35 @@ def make_server(
                     error_body("internal", f"{type(exc).__name__}: {exc}"),
                     500)
 
+        def do_POST(self):
+            from .api import api_resume_run, api_resume_step
+
+            p = urlparse(self.path)
+            path, qs = p.path, parse_qs(p.query)
+            try:
+                if not path.startswith("/api/"):
+                    return self._send_json(
+                        error_body("not-found", "no such endpoint"), 404)
+                seg = [unquote(s) for s in path.split("/") if s][1:]
+                if len(seg) == 3 and seg[0] == "runs" and seg[2] == "resume":
+                    body, status = run_async(
+                        api_resume_run, qs, seg[1], op_ctx())
+                    return self._send_json(body, status)
+                if (len(seg) == 5 and seg[0] == "runs"
+                        and seg[2] == "steps" and seg[4] == "resume"):
+                    body, status = run_async(
+                        api_resume_step, qs, seg[1], seg[3], op_ctx())
+                    return self._send_json(body, status)
+                return self._send_json(
+                    error_body("not-found", f"no such endpoint: {path}"), 404)
+            except ApiError as exc:
+                return self._send_json(error_body(exc.code, str(exc)),
+                                       exc.status)
+            except Exception as exc:  # noqa: BLE001
+                return self._send_json(
+                    error_body("internal", f"{type(exc).__name__}: {exc}"),
+                    500)
+
         def _api(self, path: str, qs):
             seg = [unquote(s) for s in path.split("/") if s][1:]  # drop 'api'
             if seg == ["definitions"]:
@@ -128,6 +166,11 @@ def make_server(
                 return self._send_json(body, status)
             if seg == ["entities", "search"]:
                 body, status = run_async(api_entities_search, qs)
+                return self._send_json(body, status)
+            if len(seg) == 4 and seg[0] == "entities" and seg[3] == "history":
+                from .api import api_entity_history
+                body, status = run_async(
+                    api_entity_history, qs, seg[1], seg[2])
                 return self._send_json(body, status)
             if len(seg) == 3 and seg[0] == "entities":
                 body, status = run_async(api_entity_detail, qs, seg[1], seg[2])
@@ -170,9 +213,10 @@ def make_server(
 
 
 def serve(contract: UiContractService, storage,
-          host: str = "127.0.0.1", port: int = 8420) -> None:
+          host: str = "127.0.0.1", port: int = 8420,
+          actor_id: str = "console-operator") -> None:
     """Blocking serve — Ctrl+C to stop. Used by `keelflow serve --ui`."""
-    server = make_server(contract, storage, host, port)
+    server = make_server(contract, storage, host, port, actor_id=actor_id)
     server._keelflow_loop_thread.start()
     print(f"keelflow operator console on http://{host}:{port}"
           " — NO AUTH: localhost/ops-network use only")

@@ -356,3 +356,56 @@ async def test_entity_search_and_detail(env, db):
     assert detail.graph is not None
     cur_node = next(n for n in detail.graph.nodes if n.id == "posted")
     assert cur_node.meta["current"] is True
+
+
+@pytest.mark.asyncio
+async def test_entity_detail_history_and_runs(env, db):
+    """Entity detail carries paginated audit history + linked runs."""
+    from keelflow.engine.statemachine import EngineStateMachineService
+    from keelflow.sdk import EntityRef, WorkflowTriggerSpec
+
+    from keelflow.engine.audit import PostgresAuditService
+
+    env["reg"].register_permission("inv.go")
+    sm = EngineStateMachineService(env["reg"], env["kernel"],
+                                   audit=PostgresAuditService())
+    await sm.ensure_schema(db)
+    env["reg"].register_state_machine(StateMachineDefinition(
+        name="invoice@v1", entity="invoice",
+        states=("draft", "posting", "posted"),
+        transitions=(
+            TransitionSpec("draft", "posting", "submit",
+                           guard={"permission": "inv.go"},
+                           triggers_workflow=WorkflowTriggerSpec(
+                               workflow="wf.hist@v1")),
+            TransitionSpec("posting", "posted", "posted"),
+        ),
+        initial="draft"))
+    env["reg"].register_workflow(WorkflowDefinition(
+        name="wf.hist@v1", steps=(StepSpec(id="s", type="t.ok@v1"),)))
+    ctx = JobContext(actor=Actor.user("u1"),
+                     permissions=frozenset({"inv.go"}))
+    async with (
+        await _conn(autocommit=False) as conn,
+        conn.transaction(),
+        conn.cursor() as cur,
+    ):
+        await sm.transition(EntityRef(type="invoice", id="INV-H1"),
+                            "submit", ctx, cur)
+    contract = env["contract"]
+    async with await _conn() as conn, conn.cursor() as cur:
+        detail = await contract.get_entity_detail(cur, "invoice", "INV-H1")
+    assert detail is not None
+    # audit history present — the submit transition wrote audit rows
+    assert len(detail.history) >= 1
+    actions = [h["action"] for h in detail.history]
+    assert any("submit" in a or "transition" in a for a in actions)
+    # the triggered run links back
+    assert len(detail.runs) == 1
+    assert detail.runs[0]["workflow"] == "wf.hist@v1"
+    # history pagination endpoint shape
+    async with await _conn() as conn, conn.cursor() as cur:
+        page = await contract.entity_history_page(
+            cur, "invoice", "INV-H1", limit=1)
+    assert len(page["items"]) == 1
+    assert isinstance(page["items"][0]["id"], int)

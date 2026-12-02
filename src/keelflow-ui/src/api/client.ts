@@ -62,4 +62,8 @@ export const api = {
     get<EntityDetail>(
       `/api/entities/${encodeURIComponent(type)}/${encodeURIComponent(id)}`,
     ),
+  entityHistory: (type: string, id: string, after?: number) =>
+    get<{ items: import("./types").AuditItem[]; next_cursor: number | null }>(
+      `/api/entities/${encodeURIComponent(type)}/${encodeURIComponent(id)}/history${qs({ after })}`,
+    ),
 };

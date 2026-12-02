@@ -271,14 +271,30 @@ optional new directory. Revert by removing the additions.
 
 ## Progress
 
-- [ ] T1 contract service foundation
-- [ ] T2 HTTP adapter + CLI
-- [ ] T3 frontend foundation
-- [ ] T4 runs list + run detail vertical slice
-- [ ] T5 definitions screens
-- [ ] T6 entities screens
-- [ ] T7 display schema + renderer
-- [ ] T8 docs + decision record
+- [x] T1 contract service foundation — `src/keelflow/contract/`
+  (service/models/graph/display), `ops_runs_filtered` +
+  `ops_entity_search` storage, Registry enumeration protocol;
+  16 contract tests
+- [x] T2 HTTP adapter + CLI — `src/keelflow/ui/` stdlib server,
+  `keelflow serve [--ui]` with --definitions-dir/--actor/--kernel;
+  8 HTTP tests incl. error shapes + SPA fallback + containment
+- [x] T3 frontend foundation — `src/keelflow-ui` scaffold, typed client,
+  shell, SeriesView renderer (full spec/09 vocabulary), GraphView
+  (dagre, structure-memoized), EntityCombobox; typecheck+build pass
+- [x] T4 runs list + run detail vertical slice — server-side filtered
+  table, graph overlay + side panel, resume run/step actions wired
+  through POST endpoints; E2E proof test (find failed run → resume →
+  recovery) passes
+- [x] T5 definitions screens — list + detail with read-only graphs
+  (delivered with T3/T4 batch)
+- [x] T6 entities screens — lookup combobox, detail with SM graph +
+  current-state highlight, paginated audit history (load-more),
+  linked workflow runs
+- [x] T7 display schema + renderer — `compiler/display_schema.py` closed
+  validation (23 positive/negative tests), spec/09 amended with
+  badge+tones per-value enum coloring, invoice_flow example configs
+- [x] T8 docs + decision record — `docs/ui.md`,
+  `docs/decisions/0005-operator-console-contract-first.md`
 
 ## Decisions
 

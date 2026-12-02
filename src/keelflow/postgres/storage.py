@@ -1331,6 +1331,57 @@ class PostgresStorage(Storage):
         )
         return await cur.fetchall()
 
+    async def audit_trace_page(
+        self,
+        uow: UnitOfWork,
+        entity_type: str,
+        entity_id: str,
+        *,
+        limit: int = 50,
+        after_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Keyset-paginated audit history for the operator console —
+        newest first. `after_id` is the last row id of the previous
+        page."""
+        where = "entity_type=%s AND entity_id=%s"
+        params: list[Any] = [entity_type, entity_id]
+        if after_id is not None:
+            where += " AND id < %s"
+            params.append(after_id)
+        params.append(limit)
+        cur = self._cur(uow)
+        await cur.execute(
+            "SELECT id, occurred_at, actor, action, changes, source,"
+            " correlation_id FROM keelflow_audit"
+            f" WHERE {where} ORDER BY id DESC LIMIT %s",
+            params,
+        )
+        items = await cur.fetchall()
+        return {
+            "items": items,
+            "next_cursor": items[-1]["id"] if len(items) == limit else None,
+        }
+
+    async def ops_runs_for_entity(
+        self,
+        uow: UnitOfWork,
+        entity_type: str,
+        entity_id: str,
+        *,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        """Workflow runs triggered by this entity — newest first,
+        bounded. Backs the entity→runs links in the operator console."""
+        cur = self._cur(uow)
+        await cur.execute(
+            "SELECT id, workflow, status, terminal_outcome, created_at"
+            " FROM keelflow_workflow_runs"
+            " WHERE triggered_by_entity_type=%s AND triggered_by_entity_id=%s"
+            " ORDER BY created_at DESC LIMIT %s",
+            (entity_type, entity_id, limit),
+        )
+        return await cur.fetchall()
+
     # ── events / outbox ──────────────────────────────────────────
 
     # ── monitoring / ops ─────────────────────────────────────────
