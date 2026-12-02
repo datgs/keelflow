@@ -80,7 +80,6 @@ keelflow serve \
   --registry invoice_flow.registry:build_registry \
   --definitions-dir examples/invoice_flow/definitions \
   --dsn "$KEELFLOW_DSN" \
-  --kernel chancy --prefix keelflow_kernel_inv_ \
   --port 8420
 ```
 

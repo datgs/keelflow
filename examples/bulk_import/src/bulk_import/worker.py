@@ -2,29 +2,21 @@
 
     uv run python -m bulk_import.worker
 
-The demo app pushes dispatch jobs through chancy with the per-demo
-prefix below — the worker must consume the SAME backend (post-kernel-
-port regression note: run_worker defaults to native and silently
-ignores a bare prefix= argument; explicit kernel construction is the
-honest wiring).
+NativeKernel is the engine default — `run_worker` bootstraps it when no
+kernel is passed. Nothing in this demo needs chancy-only features; the
+demos deliberately model the recommended backend so adopters copy the
+right default. (For a chancy deployment, construct the client and pass
+`kernel=ChancyKernel(client)` — see docs/guide.md §16.)
 """
 from __future__ import annotations
 
-import os
-
-import chancy
-
-from keelflow.engine.chancy_kernel import ChancyKernel
 from keelflow.engine.worker import run_worker
 
-from .registry import DSN_ENV, build_registry
-
-PREFIX = os.environ.get("KEELFLOW_KERNEL_PREFIX", "keelflow_kernel_imp_")
+from .registry import build_registry
 
 
 def main() -> None:
-    client = chancy.Chancy(os.environ[DSN_ENV], prefix=PREFIX)
-    run_worker(registry=build_registry(), kernel=ChancyKernel(client))
+    run_worker(registry=build_registry())
 
 
 if __name__ == "__main__":

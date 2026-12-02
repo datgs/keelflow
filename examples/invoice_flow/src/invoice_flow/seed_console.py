@@ -31,6 +31,7 @@ import psycopg
 
 from keelflow.engine.audit import PostgresAuditService
 from keelflow.engine.enqueue import JobService
+from keelflow.engine.native_kernel import NativeKernel
 from keelflow.engine.human import HumanTaskService
 from keelflow.engine.statemachine import EngineStateMachineService
 from keelflow.postgres.schema import apply_async
@@ -57,10 +58,8 @@ async def main() -> None:
     audit = PostgresAuditService()
     # kernel only for JobService construction — pushes commit into the
     # same DB and wait for a real worker; no kernel work happens here.
-    import chancy
 
-    kernel = chancy.Chancy(DSN, prefix=os.environ.get(
-        "KEELFLOW_KERNEL_PREFIX", "keelflow_kernel_inv_"))
+    kernel = NativeKernel(DSN))
     sm = EngineStateMachineService(registry, kernel, audit=audit)
     human = HumanTaskService(registry, kernel, sm=sm)
     jobs = JobService(registry, kernel, storage)

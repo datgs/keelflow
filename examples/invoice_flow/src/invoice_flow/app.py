@@ -14,7 +14,6 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-import chancy
 import psycopg
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -25,6 +24,7 @@ from keelflow.engine.audit import PostgresAuditService
 from keelflow.engine.diagram import state_machine_svg, workflow_svg
 from keelflow.engine.enqueue import JobService
 from keelflow.engine.human import HumanTaskService
+from keelflow.engine.native_kernel import NativeKernel
 from keelflow.engine.monitoring import MonitoringService
 from keelflow.engine.statemachine import EngineStateMachineService
 from keelflow.engine.workflow import WorkflowService
@@ -36,7 +36,6 @@ from .registry import DSN_ENV, PERMISSIONS, ROLES, build_registry
 
 DSN = os.environ.get(
     DSN_ENV, "postgresql://postgres:postgres@localhost:5544/keelflow")
-KERNEL_PREFIX = os.environ.get("KEELFLOW_KERNEL_PREFIX", "keelflow_kernel_inv_")
 
 templates = Jinja2Templates(
     directory=str(Path(__file__).parent / "templates"))
@@ -53,14 +52,10 @@ templates.env.globals["console_url"] = os.environ.get(
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     registry = build_registry()
-    kernel_cm = chancy.Chancy(DSN, prefix=KERNEL_PREFIX)
-    kernel = await kernel_cm.__aenter__()
+    # NativeKernel — the engine default with the stronger guarantees;
+    # nothing in this demo needs chancy-only features.
+    kernel = NativeKernel(DSN)
     await kernel.migrate()
-    await kernel.declare(
-        chancy.Queue("default", concurrency=8,
-                     executor=chancy.Chancy.Executor.Async),
-        upsert=True,
-    )
     audit = PostgresAuditService()
     app.state.kernel = kernel
     app.state.registry = registry
@@ -71,10 +66,7 @@ async def lifespan(app: FastAPI):
     app.state.wf = WorkflowService(registry, app.state.jobs)
     app.state.monitoring = MonitoringService()
     app.state.audit = audit
-    try:
-        yield
-    finally:
-        await kernel_cm.__aexit__(None, None, None)
+    yield
 
 
 app = FastAPI(title="keelflow invoice demo", lifespan=lifespan)

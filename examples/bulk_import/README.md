@@ -13,7 +13,7 @@ validation report → HITL **approve** → bulk **process** pass → finalize
 | Handler-staged rows | `_ImportBulk.run` stages `demo_import_raw` → `keelflow_row_status` in `ctx.uow` before partitioning (parent + chunk enqueue atomic); set-based `INSERT … SELECT` builds `data` JSONB server-side (staging guidance in `spec/04-bulk.md`) |
 | Row-level atomicity + error queue | `atomic='row'` — bad rows → `failed` with `error`, don't block siblings; `/imports/N/errors.csv` exports them |
 | Row retention | `row_disposition='archive'` (default) — done staging rows move to `keelflow_row_archive` at fan-in, so the live table only keeps the error queue; parent `result` keeps `rows_done`/`archived_rows` totals |
-| Chunk fan-out/fan-in | `chunk_size=50` → multiple `bulk.chunk@v1` jobs + `keelflow_chunks` bookkeeping |
+| Chunk fan-out/fan-in | `chunk_size=5000` → multiple `bulk.chunk@v1` jobs + `keelflow_chunks` bookkeeping |
 | Cooperative cancellation | **Cancel job** button on a running bulk job → `JobService.cancel` cascades the flag to chunks; `bulk.chunk@v1` checkpoints between rows → job/step terminalize `cancelled` (not `failed`) |
 | HITL in the middle of a run | `human.map` (column mapping feeds later steps via `${{ outputs.mapping }}`), `human.approve` (approve/reject gate) |
 | Conditional continuation | `process` only runs `if:` approve decision is `approve`; reject → skipped → `finalize` → `aborted` |
@@ -62,7 +62,7 @@ uv run --package keelflow-demo-import \
 ```
 
 Open http://127.0.0.1:8002/?as=u-ops1 → **generate sample.csv**
-(250 rows, ~8% intentionally bad) → start import.
+(250,000 rows, ~8% intentionally bad) → start import.
 
 
 ## Operator console
@@ -81,7 +81,6 @@ keelflow serve \
   --registry bulk_import.registry:build_registry \
   --definitions-dir examples/bulk_import/definitions \
   --dsn "$KEELFLOW_DSN" \
-  --kernel chancy --prefix keelflow_kernel_imp_ \
   --port 8420
 ```
 

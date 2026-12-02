@@ -13,7 +13,6 @@ from __future__ import annotations
 import os
 from contextlib import asynccontextmanager
 
-import chancy
 import psycopg
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -22,6 +21,7 @@ from psycopg.rows import dict_row
 
 from keelflow.engine.enqueue import JobService
 from keelflow.engine.human import HumanTaskService
+from keelflow.engine.native_kernel import NativeKernel
 from keelflow.engine.monitoring import MonitoringService
 from keelflow.engine.workflow import WorkflowService
 from keelflow.postgres.storage import PostgresStorage
@@ -53,22 +53,17 @@ def _ctx(request: Request) -> JobContext:
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
     registry = build_registry()
-    kernel = chancy.Chancy(DSN, prefix="keelflow_kernel_rag_")
+    # NativeKernel — the engine default; nothing here needs chancy-only
+    # features.
+    kernel = NativeKernel(DSN)
     await kernel.migrate()
-    await kernel.declare(
-        chancy.Queue("default", concurrency=8,
-                     executor=chancy.Chancy.Executor.Async,
-                     eager_polling=True),
-        upsert=True,
-    )
     jobs = JobService(registry, kernel, PostgresStorage(DSN))
     app.state.registry = registry
     app.state.jobs = jobs
     app.state.wf = WorkflowService(registry, jobs)
     app.state.human = HumanTaskService(registry, kernel)
     app.state.mon = MonitoringService(jobs, registry=registry)
-    async with kernel:
-        yield
+    yield
 
 
 app = FastAPI(title="keelflow demo · employee helpdesk", lifespan=_lifespan)

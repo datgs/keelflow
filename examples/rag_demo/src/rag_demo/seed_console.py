@@ -35,12 +35,11 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
-
-import chancy
 import psycopg
 
 from keelflow.engine import worker as worker_mod
 from keelflow.engine.enqueue import JobService
+from keelflow.engine.native_kernel import NativeKernel
 from keelflow.engine.workflow import WorkflowService
 from keelflow.postgres.schema import apply_async
 from keelflow.postgres.storage import PostgresStorage
@@ -48,7 +47,6 @@ from keelflow.sdk import Actor, JobContext
 
 from .registry import DSN_ENV, build_registry
 
-PREFIX = os.environ.get("KEELFLOW_KERNEL_PREFIX", "keelflow_kernel_rag_")
 
 REVIEW_Q = "How many days of annual leave do I get?"
 
@@ -84,19 +82,15 @@ async def main() -> None:
         await apply_async(conn)
         await conn.commit()
 
-    async with chancy.Chancy(dsn, prefix=PREFIX) as kernel:
-        await kernel.migrate()
-        await kernel.declare(
-            chancy.Queue("default", concurrency=8,
-                         executor=chancy.Chancy.Executor.Async,
-                         eager_polling=True),
-            upsert=True)
+    kernel = NativeKernel(dsn)
+    await kernel.migrate()
+    if True:
         jobs = JobService(registry, kernel, storage)
         wf = WorkflowService(registry, jobs)
         worker_mod.configure(registry=registry, dsn=dsn,
                              kernel=kernel, storage=storage)
 
-        worker = chancy.Worker(kernel, shutdown_timeout=5)
+        worker = kernel.create_worker()
         await worker.start()
         try:
             async with await psycopg.AsyncConnection.connect(

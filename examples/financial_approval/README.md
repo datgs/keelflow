@@ -114,7 +114,6 @@ keelflow serve \
   --registry financial_approval.registry:build_registry \
   --definitions-dir examples/financial_approval/definitions \
   --dsn "$KEELFLOW_DSN" \
-  --kernel chancy --prefix keelflow_kernel_fin_ \
   --port 8420
 ```
 

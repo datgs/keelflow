@@ -13,7 +13,6 @@ import json
 import os
 from contextlib import asynccontextmanager
 
-import chancy
 import psycopg
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -23,6 +22,7 @@ from psycopg.rows import dict_row
 from keelflow.engine.diagram import workflow_svg
 from keelflow.engine.enqueue import JobService
 from keelflow.engine.human import HumanTaskService
+from keelflow.engine.native_kernel import NativeKernel
 from keelflow.engine.workflow import WorkflowService
 from keelflow.postgres.storage import PostgresStorage
 from keelflow.sdk import Actor, JobContext
@@ -71,19 +71,16 @@ def _ctx(request: Request) -> JobContext:
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
     registry = build_registry()
-    kernel = chancy.Chancy(DSN, prefix="keelflow_kernel_fin_")
+    # NativeKernel — the engine default with the stronger claim/reliability
+    # guarantees. Demos use the default deliberately: adopters should copy
+    # the recommended backend, and nothing here needs chancy-only features.
+    kernel = NativeKernel(DSN)
     await kernel.migrate()
-    await kernel.declare(
-        chancy.Queue("default", concurrency=8,
-                     executor=chancy.Chancy.Executor.Async,
-                     eager_polling=True),
-        upsert=True)
     app.state.registry = registry
     app.state.jobs = JobService(registry, kernel, PostgresStorage(DSN))
     app.state.wf = WorkflowService(registry, app.state.jobs)
     app.state.human = HumanTaskService(registry, kernel)
-    async with kernel:
-        yield
+    yield
 
 app = FastAPI(title="keelflow demo · financial approval", lifespan=_lifespan)
 templates = Jinja2Templates(directory=TEMPLATES)

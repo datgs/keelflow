@@ -126,7 +126,6 @@ keelflow serve \
   --registry supplier_onboarding.registry:build_registry \
   --definitions-dir examples/supplier_onboarding/definitions \
   --dsn "$KEELFLOW_DSN" \
-  --kernel chancy --prefix keelflow_kernel_sup_ \
   --port 8420
 ```
 

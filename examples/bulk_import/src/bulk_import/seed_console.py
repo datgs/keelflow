@@ -25,9 +25,8 @@ import random
 
 import psycopg
 
-import chancy
-
 from keelflow.engine.enqueue import JobService
+from keelflow.engine.native_kernel import NativeKernel
 from keelflow.engine.workflow import WorkflowService
 from keelflow.engine.human import HumanTaskService
 from keelflow.postgres.storage import PostgresStorage
@@ -86,8 +85,7 @@ async def main() -> None:
     dsn = os.environ[DSN_ENV]
     registry = build_registry()
     storage = PostgresStorage(dsn)
-    kernel = chancy.Chancy(dsn, prefix=os.environ.get(
-        "KEELFLOW_KERNEL_PREFIX", "keelflow_kernel_imp_"))
+    kernel = NativeKernel(dsn)
     await kernel.migrate()
     jobs = JobService(registry, kernel, storage)
     wf = WorkflowService(registry, jobs)

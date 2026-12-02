@@ -27,6 +27,7 @@ import os
 import psycopg
 
 from keelflow.engine.enqueue import JobService
+from keelflow.engine.native_kernel import NativeKernel
 from keelflow.engine.workflow import WorkflowService
 from keelflow.postgres.storage import PostgresStorage
 from keelflow.sdk import Actor, JobContext
@@ -45,10 +46,8 @@ async def main() -> None:
     dsn = os.environ[DSN_ENV]
     registry = build_registry()
     storage = PostgresStorage(dsn)
-    import chancy
 
-    kernel = chancy.Chancy(dsn, prefix=os.environ.get(
-        "KEELFLOW_KERNEL_PREFIX", "keelflow_kernel_fin_"))
+    kernel = NativeKernel(dsn)
     jobs = JobService(registry, kernel, storage)
     wf = WorkflowService(registry, jobs)
     ctx = JobContext(actor=Actor.user("u-clerk"),

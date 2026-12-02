@@ -15,7 +15,6 @@ import json
 import os
 from contextlib import asynccontextmanager
 
-import chancy
 import psycopg
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
@@ -25,6 +24,7 @@ from psycopg.rows import dict_row
 from keelflow.engine import bulk
 from keelflow.engine.enqueue import JobService
 from keelflow.engine.human import HumanTaskService
+from keelflow.engine.native_kernel import NativeKernel
 from keelflow.engine.workflow import WorkflowService
 from keelflow.postgres.storage import PostgresStorage
 from keelflow.sdk import Actor, JobContext
@@ -63,21 +63,16 @@ def _ctx(request: Request) -> JobContext:
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
     registry = build_registry()
-    kernel = chancy.Chancy(DSN, prefix="keelflow_kernel_imp_")
+    # NativeKernel — the engine default; nothing here needs chancy-only
+    # features. (bulk bench.py keeps its own kernel choice for perf work.)
+    kernel = NativeKernel(DSN)
     await kernel.migrate()
-    await kernel.declare(
-        chancy.Queue("default", concurrency=8,
-                     executor=chancy.Chancy.Executor.Async,
-                     eager_polling=True),
-        upsert=True,
-    )
     jobs = JobService(registry, kernel, PostgresStorage(DSN))
     app.state.jobs = jobs
     app.state.registry = registry
     app.state.wf = WorkflowService(registry, jobs)
     app.state.human = HumanTaskService(registry, kernel)
-    async with kernel:
-        yield
+    yield
 
 
 app = FastAPI(title="keelflow demo · bulk import", lifespan=_lifespan)

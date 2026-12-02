@@ -100,7 +100,6 @@ keelflow serve \
   --registry rag_demo.registry:build_registry \
   --definitions-dir examples/rag_demo/definitions \
   --dsn "$KEELFLOW_DSN" \
-  --kernel chancy --prefix keelflow_kernel_rag_ \
   --port 8420
 ```
 

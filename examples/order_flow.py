@@ -35,10 +35,10 @@ import asyncio
 import os
 
 import psycopg
-from chancy import Chancy, Queue, Worker
 from pydantic import BaseModel
 
 from keelflow.engine import worker as worker_mod
+from keelflow.engine.native_kernel import NativeKernel
 from keelflow.engine.enqueue import JobService
 from keelflow.engine.human import HumanTaskService
 from keelflow.engine.registry import InMemoryRegistry
@@ -116,13 +116,11 @@ async def main() -> None:
         "INSERT INTO orders (id, amount) VALUES ('SO-1', 420.00)"
         " ON CONFLICT (id) DO NOTHING")
 
-    async with Chancy(DSN, prefix="keelflow_kernel_") as kernel:
-        await kernel.migrate()
-        await kernel.declare(
-            Queue("default", concurrency=8, executor=Chancy.Executor.Async,
-                  eager_polling=True),
-            upsert=True,
-        )
+    # NativeKernel — the engine default; no kernel tables or client
+    # lifecycle to manage.
+    kernel = NativeKernel(DSN)
+    await kernel.migrate()
+    if True:
 
         reg = InMemoryRegistry()
         reg.register_job_type(JobTypeSpec(
@@ -163,7 +161,7 @@ async def main() -> None:
         ctx = JobContext(actor=Actor.user("u1"),
                          permissions=frozenset({"*"}))
 
-        w = Worker(kernel, shutdown_timeout=5)
+        w = kernel.create_worker()
         await w.start()
         try:
             # ── THE teaching moment: business write + intent, one TX ──
