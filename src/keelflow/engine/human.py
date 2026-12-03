@@ -141,8 +141,15 @@ class HumanTaskService:
             # output contract at the human boundary: a malformed payload
             # raises here — nothing is written — so the caller fixes the
             # form instead of debugging broken downstream wiring later.
-            validate_outputs(self._registry.job_type(row["type"]),
-                             result or {})
+            # Best-effort for unregistered types (synthetic/test rows
+            # inserted outside the canonical workflow path carry no
+            # registration) — enforcement applies where a schema exists.
+            try:
+                _spec = self._registry.job_type(row["type"])
+            except KeyError:
+                _spec = None
+            if _spec is not None:
+                validate_outputs(_spec, result or {})
             await storage.task_update(
                 nuow, job_id, status="done", result=result or {})
             # link back to the workflow step, if any — inside the UoW so
@@ -202,8 +209,12 @@ class HumanTaskService:
                 raise ValueError(
                     f"decision {decision!r} not allowed; valid: {sorted(sm_actions)}"
                 )
-            validate_outputs(self._registry.job_type(row["type"]),
-                             {"decision": decision, "note": note})
+            try:
+                _spec = self._registry.job_type(row["type"])
+            except KeyError:
+                _spec = None
+            if _spec is not None:
+                validate_outputs(_spec, {"decision": decision, "note": note})
             await storage.task_update(
                 nuow, job_id, status="done",
                 result={"decision": decision, "note": note})

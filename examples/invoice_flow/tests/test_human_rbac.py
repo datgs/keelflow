@@ -45,7 +45,12 @@ async def db():
 
 @pytest_asyncio.fixture
 async def human(db):
-    return HumanTaskService(InMemoryRegistry(), kernel=None)
+    # explicit storage — the lazy fallback reads KEELFLOW_DSN, which is
+    # only ever set by OTHER test files as a side effect; depending on
+    # cross-file pollution made this file fail when run in isolation.
+    from keelflow.postgres.storage import PostgresStorage
+    return HumanTaskService(InMemoryRegistry(), kernel=None,
+                            storage=PostgresStorage(DSN))
 
 
 async def _task(db, assignee, type_="human.x@v1"):
