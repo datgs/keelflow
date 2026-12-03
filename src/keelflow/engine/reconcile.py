@@ -212,8 +212,8 @@ async def rescue_zombies_once(session, storage: Storage, kernel, *,
                         " WHERE job_id=%s LIMIT 1", (rid,))
                     sr = await cur.fetchone()
                     if sr and registry is not None:
-                        from .workflow import on_job_finished
                         from ..sdk.specs import JobStatus
+                        from .workflow import on_job_finished
                         await on_job_finished(
                             uow, storage, kernel, registry, rid,
                             str(sr[0]), JobStatus.CANCELLED, {})

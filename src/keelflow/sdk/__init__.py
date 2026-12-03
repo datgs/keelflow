@@ -42,10 +42,10 @@ from .specs import (
     StateMachineDefinition,
     StepSpec,
     TransitionSpec,
-    validate_outputs,
     ValidationHook,
     WorkflowDefinition,
     WorkflowTriggerSpec,
+    validate_outputs,
 )
 from .storage import (
     DlqInsert,
@@ -87,7 +87,6 @@ __all__ = [
     "JobService",
     "JobStatus",
     "JobTypeSpec",
-    "validate_outputs",
     "Page",
     "PermissionService",
     "Registry",
@@ -110,4 +109,5 @@ __all__ = [
     "WorkflowRun",
     "WorkflowService",
     "WorkflowTriggerSpec",
+    "validate_outputs",
 ]

@@ -418,7 +418,7 @@ async def test_human_cancel_ownership_boundaries(env, db):
         conn.transaction(),
         conn.cursor() as cur,
     ):
-            ref2 = await env["wf"].start("wf.human@v1", {}, ctx, cur)
+            await env["wf"].start("wf.human@v1", {}, ctx, cur)
     row = await (await db.execute(
         "SELECT id FROM keelflow_jobs WHERE type='human.review@v1'"
         " AND status='waiting'"
@@ -447,7 +447,7 @@ async def test_human_cancel_ownership_boundaries(env, db):
         conn.transaction(),
         conn.cursor() as cur,
     ):
-            ref3 = await env["wf"].start("wf.human@v1", {}, ctx, cur)
+            await env["wf"].start("wf.human@v1", {}, ctx, cur)
     row = await (await db.execute(
         "SELECT id FROM keelflow_jobs WHERE type='human.review@v1'"
         " AND status='waiting'"

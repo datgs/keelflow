@@ -65,7 +65,7 @@ async def test_upgrade_from_prior_revision_preserves_data():
             run_row = await (await conn.execute(
                 "INSERT INTO keelflow_workflow_runs (workflow, inputs)"
                 " VALUES ('mig.wf@v1', '{}') RETURNING id")).fetchone()
-            sr = await (await conn.execute(
+            await (await conn.execute(
                 "INSERT INTO keelflow_step_runs"
                 " (run_id, step_id, type, status)"
                 " VALUES (%s, 'rv', 'human.mig@v1', 'blocked') RETURNING id",

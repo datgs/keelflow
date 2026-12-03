@@ -64,7 +64,7 @@ async def live_check_values(conn, table: str) -> frozenset[str]:
     )).fetchone()
     assert row, f"no status CHECK constraint on {table}"
     # PG normalizes `IN (...)` to `= ANY (ARRAY['a'::text, ...])`
-    m = re.search(r"ARRAY\[([^\]]+)\]", row["def"], re.S)
+    m = re.search(r"ARRAY\[([^\]]+)\]", row["def"], re.DOTALL)
     assert m, f"unparseable constraint on {table}: {row['def']}"
     return frozenset(
         v.strip().split("::")[0].strip("'")
@@ -89,8 +89,9 @@ def _alembic_upgrade_local(dsn: str, revision: str = "head") -> None:
     """Run `alembic upgrade <rev>` in-process against `dsn`."""
     import os
 
-    from alembic import command
     from alembic.config import Config
+
+    from alembic import command
 
     root = Path(__file__).resolve().parent.parent
     cfg = Config(str(root / "alembic.ini"))

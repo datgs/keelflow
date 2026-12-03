@@ -20,14 +20,12 @@ import re
 import sys
 from pathlib import Path
 
-import pytest
-
 ROOT = Path(__file__).resolve().parent.parent
 ADOPTION = ROOT / "src" / "keelflow" / "adoption"
 
 
 def _python_blocks(path: Path) -> list[str]:
-    return re.findall(r"```python\n(.*?)\n```", path.read_text(), re.S)
+    return re.findall(r"```python\n(.*?)\n```", path.read_text(), re.DOTALL)
 
 
 def test_quickstart_python_blocks_parse():
@@ -68,7 +66,7 @@ def test_guide_yaml_workflow_example_still_compiles():
     from keelflow.engine.registry import InMemoryRegistry
 
     guide = (ROOT / "docs" / "guide.md").read_text()
-    blocks = re.findall(r"```yaml\n(.*?)\n```", guide, re.S)
+    blocks = re.findall(r"```yaml\n(.*?)\n```", guide, re.DOTALL)
     assert blocks, "guide lost its YAML examples"
     wf_yaml = next(b for b in blocks if "workflow:" in b)
     f = ROOT / "tests" / "_tmp_guide_wf.yaml"
