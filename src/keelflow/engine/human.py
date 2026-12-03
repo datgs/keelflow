@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..sdk import Actor, JobStatus, Storage
+from ..sdk import Actor, JobStatus, Storage, validate_outputs
 from ..sdk.uow import nested_scope
 from .workflow import on_job_finished
 
@@ -138,6 +138,11 @@ class HumanTaskService:
                 raise ValueError(
                     f"task is not claimed (status={row['status']}) — "
                     "claim it first; completion requires claimed-by-owner")
+            # output contract at the human boundary: a malformed payload
+            # raises here — nothing is written — so the caller fixes the
+            # form instead of debugging broken downstream wiring later.
+            validate_outputs(self._registry.job_type(row["type"]),
+                             result or {})
             await storage.task_update(
                 nuow, job_id, status="done", result=result or {})
             # link back to the workflow step, if any — inside the UoW so
@@ -197,6 +202,8 @@ class HumanTaskService:
                 raise ValueError(
                     f"decision {decision!r} not allowed; valid: {sorted(sm_actions)}"
                 )
+            validate_outputs(self._registry.job_type(row["type"]),
+                             {"decision": decision, "note": note})
             await storage.task_update(
                 nuow, job_id, status="done",
                 result={"decision": decision, "note": note})

@@ -116,6 +116,22 @@ class BatchRowResult:
     error: str | None = None
 
 
+def validate_outputs(spec: JobTypeSpec, outputs: dict[str, Any]) -> None:
+    """Validate completion outputs against the job type's output_schema.
+
+    Called at every completion boundary — machine dispatch, human
+    completion, wait signal — so a malformed result fails AT the
+    boundary instead of surfacing later as broken input wiring in a
+    downstream fan-in step. No-op when output_schema is None (the
+    common case: outputs stay free-form). Schema strictness (extra
+    keys, coercion) is the schema author's choice — declare
+    `model_config = ConfigDict(extra="forbid")` for strict contracts.
+    Raises pydantic.ValidationError on mismatch.
+    """
+    if spec.output_schema is not None:
+        spec.output_schema.model_validate(outputs or {})
+
+
 @dataclass(frozen=True)
 class JobTypeSpec:
     """Registered contract for one job type."""

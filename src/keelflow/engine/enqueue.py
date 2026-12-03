@@ -28,6 +28,7 @@ from ..sdk import (
     JobStatus,
     Registry,
     Storage,
+    validate_outputs,
 )
 from ..sdk.storage import json_default
 from ..sdk.uow import nested_scope
@@ -99,6 +100,14 @@ class JobBuilder:
         if spec.is_external_wait:
             raise EnqueueError(
                 f"{self._type} is an external-wait type — it is materialized"
+                " by workflow steps only, not enqueued directly")
+        if spec.is_human:
+            # a directly-enqueued human job would be kernel-claimed and
+            # its (noop) handler executed — silently completing a task
+            # no human ever saw. Human tasks exist only as workflow
+            # steps, same lifecycle logic as wait types above.
+            raise EnqueueError(
+                f"{self._type} is a human type — it is materialized"
                 " by workflow steps only, not enqueued directly")
         if self._ctx is None:
             raise EnqueueError(".context(ctx) is required before enqueue()")
@@ -313,6 +322,12 @@ class JobService:
             if row["status"] != "waiting":
                 raise ValueError(
                     f"wait {job_id} is not open (status={row['status']})")
+            if status == JobStatus.DONE:
+                # output contract at the callback boundary: a malformed
+                # provider result raises here — nothing is written — so
+                # the app can fix/retry the signal instead of debugging
+                # broken downstream wiring later.
+                validate_outputs(spec, result)
             await self._storage.job_signal_wait(
                 nuow, job_id, status, result, error)
             step = await self._storage.step_run_by_job(nuow, job_id)

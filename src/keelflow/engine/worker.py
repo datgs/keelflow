@@ -40,6 +40,7 @@ from ..sdk import (
     JobStatus,
     Registry,
     Storage,
+    validate_outputs,
 )
 from .context import ctx_from_dict
 
@@ -372,6 +373,12 @@ async def dispatch(
                     object.__setattr__(ctx, "uow", None)
                     ctx.execution._uow = None
                     ctx.execution._storage = None
+                    if result.status == "done":
+                        # output contract: a malformed result fails the
+                        # job AT the boundary — like a handler error —
+                        # instead of breaking input wiring downstream.
+                        # Raises ValidationError → normal failure path.
+                        validate_outputs(spec, result.outputs)
                     status = (JobStatus.DONE if result.status == "done"
                               else JobStatus.FAILED)
                     bulk_hold = bool(result.outputs.get("_bulk_parent"))

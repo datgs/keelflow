@@ -3,6 +3,25 @@
 All notable changes to this project will be documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- **`output_schema` enforcement at all completion boundaries.** The field
+  existed but was never validated anywhere despite docs claiming otherwise.
+  Now: machine dispatch validates handler outputs (mismatch fails the job
+  like a handler error — rollback, retry, eventual DLQ); human completion
+  and wait signals validate and raise BEFORE anything is written, so the
+  caller fixes the payload instead of debugging broken downstream wiring.
+  Strictness is the schema author's choice (`extra="forbid"` for strict).
+  No-op when output_schema is None — zero impact on existing registrations.
+
+### Fixed
+
+- **Direct-enqueue of `human.*` types is now rejected** (like wait types
+  already were). A directly-enqueued human job was kernel-claimed and its
+  noop handler executed — silently completing a task no human ever saw.
+
 ## [Unreleased]
 
 ### Removed (breaking, alpha)

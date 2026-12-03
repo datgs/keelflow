@@ -79,7 +79,12 @@ the engine accepts any of them because execution is duck-typed on
 JobTypeSpec(
     type="domain.action@v1",        # versioned name; human./wait. prefixes are semantic
     input_schema=PayloadModel,      # pydantic — validated at enqueue AND dispatch
-    output_schema=None,             # optional, validated strict when present
+    output_schema=None,             # optional — when present, completion outputs are
+                                    # validated AT every completion boundary: machine
+                                    # dispatch (mismatch fails the job like a handler
+                                    # error), human complete and wait signal (raise
+                                    # before anything is written). Strictness is the
+                                    # schema author's choice: extra="forbid" for strict
     handler=HandlerClass,           # subclass of JobHandler; omit for wait.*
     retry=RetryPolicy(max_attempts=3, backoff="exponential"|"fixed",
                       base_seconds=30.0, jitter=True),

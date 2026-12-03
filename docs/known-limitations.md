@@ -35,11 +35,6 @@ appearing.
   pre-dispatch claim fencing or bounded-attempt accounting for crashes
   before engine dispatch. NativeKernel does. Chancy remains supported
   for production feature needs; the gap is documented in guide.md §16.
-- **Human completion payloads are not validated against
-  `output_schema` at complete time.** A human can complete with a
-  malformed payload and downstream `input` wiring may fail later in
-  the fan-in step instead of at the inbox form. Product decision
-  pending; tracked in the ai-adoption-docs completion deviations.
 - **Cancellation is cooperative.** `jobs.cancel` records a durable
   cancel request; already-running handlers drain unless they
   checkpoint (`ctx.execution.check_cancel`). There is no forced kill —
@@ -52,6 +47,13 @@ appearing.
 
 - ~~`run_worker(prefix=)` silently dead~~ — **resolved 0.1.0a4**:
   parameter removed entirely; passing it raises TypeError.
+- ~~`output_schema` declared but never enforced~~ — **resolved**: validated
+  at all three completion boundaries (machine dispatch, human complete,
+  wait signal); malformed human/wait results raise before anything is
+  written, machine mismatches fail the job like a handler error.
+- ~~direct-enqueue `human.*` bypassed the inbox lifecycle~~ — **resolved**:
+  rejected at enqueue like wait types (kernel claim would have
+  auto-completed tasks no human saw).
 - **Console is no-auth by design for V1** — localhost/ops-network
   deployment posture is a requirement, not a convenience. Auth for the
   console is planned post-beta (see use-cases.md operator surfaces).
