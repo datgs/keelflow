@@ -3,7 +3,29 @@
 All notable changes to this project will be documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+
 ## Unreleased
+
+## [0.1.0b1] — 2026-12-03
+
+First beta. The API stability policy (docs/api-stability.md)
+takes effect from this release: documented public API is stable
+within the 0.x line under a two-minor-release deprecation cycle;
+breaking changes require deprecation before removal. New in this
+phase: compatibility matrix (docs/compatibility.md) backed by an
+expanded CI matrix (Python 3.11/3.12/3.13 x Postgres 14/16/17),
+honest known-limitations doc, AI-first adoption surface, and the
+examples remediation that made every demo copy-safe.
+
+### Removed (breaking, alpha — last alpha-phase break)
+
+- `run_worker`'s `prefix` parameter — it was dead on every path since
+  the kernel port (native bootstraps ignore it; chancy clients carry
+  their own prefix at construction), yet the docstring claimed it
+  configured kernel tables. Demo workers and even engine tests passed
+  it believing it mattered. Passing it now raises `TypeError` loudly.
+  Prefix configuration lives where it always belonged:
+  `chancy.Chancy(dsn, prefix=...)` or the CLI `--prefix` flag.
 
 ### Added
 
@@ -15,26 +37,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   caller fixes the payload instead of debugging broken downstream wiring.
   Strictness is the schema author's choice (`extra="forbid"` for strict).
   No-op when output_schema is None — zero impact on existing registrations.
-
-### Fixed
-
-- **Direct-enqueue of `human.*` types is now rejected** (like wait types
-  already were). A directly-enqueued human job was kernel-claimed and its
-  noop handler executed — silently completing a task no human ever saw.
-
-## [Unreleased]
-
-### Removed (breaking, alpha)
-
-- `run_worker`'s `prefix` parameter — it was dead on every path since
-  the kernel port (native bootstraps ignore it; chancy clients carry
-  their own prefix at construction), yet the docstring claimed it
-  configured kernel tables. Demo workers and even engine tests passed
-  it believing it mattered. Passing it now raises `TypeError` loudly.
-  Prefix configuration lives where it always belonged:
-  `chancy.Chancy(dsn, prefix=...)` or the CLI `--prefix` flag.
-
-### Added
 
 - Operator console (`keelflow serve`): contract-first monitoring and
   intervention surface. A UI-independent contract layer
@@ -76,6 +78,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `dispatch_spec`, `as_kernel`). `ChancyKernel` adapts the existing
   chancy client with no behavior change; `configure` still accepts a
   raw `chancy.Chancy` for compatibility.
+
 - Experimental `NativeKernel` (`keelflow.engine.native_kernel`): a
   second dispatch backend that claims straight from `keelflow_jobs`
   (no kernel table) — `FOR UPDATE SKIP LOCKED` claim, per-job
@@ -83,15 +86,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   LISTEN/NOTIFY wakeup with poll fallback. Opt-in only; Chancy remains
   the default. Known gaps: rate limits, queue pause, tags, priority,
   metrics plugins. Conformance: `tests/test_native_kernel.py`.
+
 - Proof-only `SQLiteKernel` (`keelflow.engine.sqlite_kernel`, optional
   `keelflow[sqlite]` extra): same single-record model in SQLite —
   file-backed, `UPDATE … RETURNING` claim under write serialization,
   in-process wakeup. Exercises the kernel port outside Postgres; the
   engine and `JobService` remain Postgres-bound.
+
 - Adapter-parameterized kernel contract suite
   `tests/test_kernel_contract.py` with injected stub dispatch —
   `--kernel=chancy|native|sqlite|both|all` proves push/claim/lease/
   fencing/dedup semantics per backend.
+
+### Fixed
+
+- **Direct-enqueue of `human.*` types is now rejected** (like wait types
+  already were). A directly-enqueued human job was kernel-claimed and its
+  noop handler executed — silently completing a task no human ever saw.
 
 ## [0.1.0a3] — 2026-11-23
 
