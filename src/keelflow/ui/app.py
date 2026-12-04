@@ -46,13 +46,21 @@ STATIC_DIR = Path(__file__).parent / "static"
 # crosses thread boundaries.
 
 
+class KeelflowHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer carrying the console's asyncio loop and its
+    owner thread, so `serve` can start/stop them with the server."""
+
+    _keelflow_loop: asyncio.AbstractEventLoop
+    _keelflow_loop_thread: threading.Thread
+
+
 def make_server(
     contract: UiContractService,
     storage,
     host: str = "127.0.0.1",
     port: int = 8420,
     actor_id: str = "console-operator",
-) -> ThreadingHTTPServer:
+) -> KeelflowHTTPServer:
     loop = asyncio.new_event_loop()
     loop_thread = threading.Thread(target=loop.run_forever, daemon=True)
 
@@ -206,7 +214,7 @@ def make_server(
                 return self._send_file(index)
             return self._send_json(error_body("not-found", "not found"), 404)
 
-    server = ThreadingHTTPServer((host, port), H)
+    server = KeelflowHTTPServer((host, port), H)
     server._keelflow_loop = loop
     server._keelflow_loop_thread = loop_thread
     return server

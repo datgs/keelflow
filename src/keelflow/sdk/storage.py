@@ -320,6 +320,8 @@ class Storage(Protocol):
         trigger_ctx: dict[str, Any] | None = None,
         protection_key: str | None = None,
         shell: bool = False,
+        definition_snapshot: dict[str, Any] | None = None,
+        definition_hash: str | None = None,
     ) -> None: ...
 
     async def run_activate(self, uow: UnitOfWork, run_id: str) -> bool:
@@ -330,6 +332,13 @@ class Storage(Protocol):
     async def runs_dormant_batch(
         self, uow: UnitOfWork, *, limit: int = 50
     ) -> list[dict[str, Any]]: ...
+
+    async def open_failure_task_exists(
+        self, uow: UnitOfWork, type_name: str, run_id: str
+    ) -> bool:
+        """Is an open fix task of this type already linked to this
+        run — failure-job dedup."""
+        ...
 
     async def run_stall(self, uow: UnitOfWork, run_id: str) -> None:
         """Terminalize a run as stalled (protection key never
@@ -392,6 +401,7 @@ class Storage(Protocol):
         run_id: str,
         status: str,
         terminal_outcome: str,
+        failure_reason: str | None = None,
     ) -> None: ...
 
     async def run_reopen(self, uow: UnitOfWork, run_id: str) -> None:
@@ -541,6 +551,19 @@ class Storage(Protocol):
         self, uow: UnitOfWork, entity_type: str, entity_id: str
     ) -> list[dict[str, Any]]: ...
 
+    async def audit_trace_page(
+        self,
+        uow: UnitOfWork,
+        entity_type: str,
+        entity_id: str,
+        *,
+        limit: int = 50,
+        after_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Keyset-paginated audit history — newest first; `after_id` is
+        the last row id of the previous page."""
+        ...
+
     # ── events / outbox ──────────────────────────────────────────
 
     async def outbox_insert(
@@ -557,6 +580,38 @@ class Storage(Protocol):
 
     async def ops_runs_list(
         self, uow: UnitOfWork, *, limit: int = 50
+    ) -> list[dict[str, Any]]: ...
+
+    async def ops_runs_filtered(
+        self,
+        uow: UnitOfWork,
+        *,
+        workflows: list[str] | None = None,
+        statuses: list[str] | None = None,
+        outcomes: list[str] | None = None,
+        search: str | None = None,
+        created_after: Any | None = None,
+        created_before: Any | None = None,
+        limit: int = 50,
+        cursor: tuple[Any, Any] | None = None,
+    ) -> dict[str, Any]: ...
+
+    async def ops_runs_for_entity(
+        self,
+        uow: UnitOfWork,
+        entity_type: str,
+        entity_id: str,
+        *,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]: ...
+
+    async def ops_entity_search(
+        self,
+        uow: UnitOfWork,
+        *,
+        entity_type: str | None = None,
+        search: str | None = None,
+        limit: int = 20,
     ) -> list[dict[str, Any]]: ...
 
     async def ops_jobs_list(

@@ -77,6 +77,10 @@ ignore_missing_imports = true
 
 [tool.uv.workspace]
 members = [
-    ".spikes/kernel",
     "examples/*",
 ]
+# NOTE: .spikes/kernel is deliberately NOT a workspace member — it is a
+# bench-only virtual package pinned to >=3.12, and its presence in the
+# workspace made `uv sync` fail on Python 3.11 for every member, CI
+# included. Bench scripts run standalone (uv run --no-sync or manual env).
+
